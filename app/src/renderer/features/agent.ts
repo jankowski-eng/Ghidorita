@@ -4,6 +4,8 @@ import { agentName } from "../../agent/attribution";
 import { changeView, createAgentExecutor, type AgentHost, type ConfirmFn } from "../../agent/host";
 import { ToolError, type AccessMode, type AgentState, type AgentView } from "../../agent/types";
 import { followAgent, followingAgent } from "./agentFollow";
+import type { ProgramChange } from "../backend";
+import { functionsMayChange } from "../changes";
 import { changeLog } from "../changeLog";
 import { tokenAt } from "../editActions";
 import type { Source } from "../nav";
@@ -65,13 +67,15 @@ export function agentBadge(state: AgentState, busy: number): { label: string; pu
 }
 
 /**
- * The app's function list for `ctx.functions()`: the store's, while it is trustworthy. A change that renames, creates or deletes functions (or is broad) makes it stale until
- * its refetch lands (a new array), and while the program is still being read it is not there yet: `list()` is null then and the executor asks the provider.
+ * The app's function list for `ctx.functions()`: the store's, while it is trustworthy. It is behind from the moment an edit is recorded in the change log (that is before
+ * its program_changed arrives, so the next call already asks the provider) until its refetch lands (a new array). A program_changed that cannot change functions
+ * (`functionsMayChange`, the decision the refetch itself uses) ends that: no refetch follows it. While the program is still being read the list is not there yet: `list()` is null then.
  */
-export function trackFunctions(s: { store: { getState(): { program: unknown; map: unknown; reading: boolean; funcs: FunctionInfo[] } }; onChanged(f: (p: { ranges: unknown; kinds: readonly string[] }) => void): () => void }) {
+export function trackFunctions(s: { store: { getState(): { program: unknown; map: unknown; reading: boolean; funcs: FunctionInfo[] } }; onChanged(f: (p: ProgramChange) => void): () => void }, log?: { subscribe(f: () => void): () => void }) {
   let behind: FunctionInfo[] | null = null;
-  const dispose = s.onChanged((p) => { if (!p.ranges || !p.kinds.length || p.kinds.some((k) => k === "symbol" || k === "function" || k === "other")) behind = s.store.getState().funcs; });
-  return { dispose, list: (): FunctionInfo[] | null => { const st = s.store.getState(); return st.program && st.map && !st.reading && st.funcs !== behind ? st.funcs : null; } };
+  const offChanged = s.onChanged((p) => { const funcs = s.store.getState().funcs; behind = functionsMayChange(p, funcs) ? funcs : null; });
+  const offLog = log?.subscribe(() => { behind = s.store.getState().funcs; });
+  return { dispose: () => { offChanged(); offLog?.(); }, list: (): FunctionInfo[] | null => { const st = s.store.getState(); return st.program && st.map && !st.reading && st.funcs !== behind ? st.funcs : null; } };
 }
 
 /** Wires the executor to the app: the active program, the views, navigation through `go` (source "agent"), the Confirm dialog. Handlers are registered once and read the latest closures. */
@@ -81,8 +85,9 @@ export function useAgent(tabs: TabsApi, go: (a: Address, s: Source) => Promise<v
   useEffect(() => {
     const host = (window as any).host as Partial<AgentHost> | undefined;
     if (!host?.onAgentCall || !host.onAgentCancel || !host.onAgentState || !host.agentReady || !host.agentReply) return;
-    const fns = trackFunctions(s);
+    const fns = trackFunctions(s, changeLog);
     const follow = followAgent(s, (a) => latest.current.go(a, "agent"));
+    let offReset = () => {}; // the confirmer's reset listener
     const ex = createAgentExecutor({
       backend: s.backend, program: () => s.program(), functions: fns.list, changes: changeView(() => changeLog.items), host: host as AgentHost,
       ui: {
@@ -117,9 +122,9 @@ export function useAgent(tabs: TabsApi, go: (a: Address, s: Source) => Promise<v
         clearHighlight: async () => s.views.dispatch({ type: "set", patch: { agentHl: null } }),
       },
       onCall: (tool, args) => { if (followingAgent()) follow(tool, args); },
-      confirm: createConfirmer(s.views, s.onReset), onBusy: (busy) => agentStatus.dispatch({ busy }),
+      confirm: createConfirmer(s.views, (f) => (offReset = s.onReset(f))), onBusy: (busy) => agentStatus.dispatch({ busy }),
     });
     const off = ex.listen(host as AgentHost, (state) => agentStatus.dispatch({ state }));
-    return () => { off(); fns.dispose(); follow.cancel(); agentStatus.dispatch({ state: { mode: "off" as AccessMode, clients: [] }, busy: 0 }); };
+    return () => { off(); offReset(); fns.dispose(); follow.cancel(); agentStatus.dispatch({ state: { mode: "off" as AccessMode, clients: [] }, busy: 0 }); };
   }, []); // eslint-disable-line
 }

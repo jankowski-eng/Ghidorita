@@ -56,7 +56,7 @@ test("success: the tagged params object reaches the backend and the change log; 
   assert.deepEqual({ ...w.seen[0] }, { c: "struct Hdr { int a; };", category: "/net" });
   assert.equal(agentOf(w.seen[0]), "claude-code");
   assert.equal(w.log.items.length, 1);
-  assert.deepEqual([w.log.items[0].by, w.log.items[0].undoName, w.log.items[0].label], ["claude-code", "Define types from C", "Define types from C in /net (1)"]);
+  assert.deepEqual([w.log.items[0].by, w.log.items[0].undoName, w.log.items[0].label], ["claude-code", "Define types from C", "Define types from C in /net (3)"]);
 });
 
 test("no category is not sent; an identical redefinition says nothing changed and logs nothing", async () => {

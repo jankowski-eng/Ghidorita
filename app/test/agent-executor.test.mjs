@@ -221,18 +221,27 @@ test("ctx.functions: served from the app's list (two calls, no backend fetch); t
 });
 
 test("trackFunctions: trusted once loaded; a symbol/function/broad change makes it stale until the refetch lands a new array; other kinds do not", () => {
-  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a" }] }; let fire;
+  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a", entry: "0x1" }] }; let fire;
   const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => { fire = null; }; } });
   assert.equal(t.list(), st.funcs);
   fire({ ranges: [], kinds: ["comment"] }); assert.equal(t.list(), st.funcs); // a comment changes no function
-  fire({ ranges: [{}], kinds: ["symbol"] }); assert.equal(t.list(), null); // behind
+  fire({ ranges: [{ start: "0x1", end: "0x2" }], kinds: ["symbol"] }); assert.equal(t.list(), null); // behind
   st = { ...st, funcs: [{ name: "b" }] }; assert.equal(t.list(), st.funcs); // the refetch landed
-  fire({ ranges: null, kinds: ["comment"] }); assert.equal(t.list(), null); // a broad change
+  fire({ ranges: null, kinds: ["other"] }); assert.equal(t.list(), null); // a broad change
   st = { ...st, funcs: [{ name: "c" }] }; assert.equal(t.list(), st.funcs);
-  fire({ ranges: [], kinds: [] }); assert.equal(t.list(), null);
+  fire({ ranges: null, kinds: ["type"] }); assert.equal(t.list(), st.funcs); // functionsMayChange is false: nothing refetches, so nothing stays stale
   st = { ...st, funcs: [{ name: "d" }], reading: true }; assert.equal(t.list(), null); // still reading the program
   st = { ...st, reading: false, map: null }; assert.equal(t.list(), null);
   t.dispose(); assert.equal(fire, null);
+});
+
+test("trackFunctions: an edit recorded in the change log makes the list stale before its program_changed; a non-function change then ends it", () => {
+  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a", entry: "0x1" }] }, fire, logged;
+  const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => {}; } }, { subscribe: (f) => { logged = f; return () => {}; } });
+  logged(); assert.equal(t.list(), null); // rename_symbol has replied, program_changed has not arrived
+  fire({ ranges: null, kinds: ["symbol"] }); assert.equal(t.list(), null); // a refetch is coming
+  st = { ...st, funcs: [{ name: "b" }] }; assert.equal(t.list(), st.funcs);
+  logged(); fire({ ranges: null, kinds: ["type"] }); assert.equal(t.list(), st.funcs); // a type edit: no refetch follows, the list is trusted again
 });
 
 test("a queued edit does not run against a program opened while it waited", async () => {
@@ -244,7 +253,7 @@ test("a queued edit does not run against a program opened while it waited", asyn
   set({ api: { who: "two" }, session: { sessionId: "s2" } }); // the user opens another program while the first edit runs
   gate.resolve(); await Promise.all([a, b]);
   assert.deepEqual(ran, [["first", "s1"]]); // the second never ran, least of all against s2
-  assert.match(replies.find((x) => x.callId === "2").error, /opened, replaced or closed the program/);
+  assert.match(replies.find((x) => x.callId === "2").error, /opened, replaced or closed \(by the user or another call\)/);
   set(null); // closed meanwhile: also refused
   const c = ex.handle(call("first", { callId: "3" })); set(ONE); await c;
   assert.match(replies.find((x) => x.callId === "3").error, /nothing was done/);
@@ -277,4 +286,16 @@ test("an unqueued full tool runs while another edit tool is still running (debug
   assert.deepEqual(seen, ["u"]); // q waits behind w, u does not
   gate.resolve(); await w; await q;
   assert.deepEqual(seen, ["u", "q"]);
+});
+
+test("a queued call runs under the mode of now: lowering the level before it runs is seen by the tool", async () => {
+  const host = fakeHost(), gate = deferred(), modes = [];
+  const { ex } = setup([{ name: "e", access: "edit", handler: async (c, a) => { if (a.first) await gate.promise; else modes.push(c.mode); return ""; } }], { host });
+  ex.listen(host, () => {});
+  host.handlers.call(call("e", { callId: "1", mode: "full", args: { first: true } }));
+  host.handlers.call(call("e", { callId: "2", mode: "full" })); // sent while Full, queued behind the first
+  await tick();
+  host.handlers.state({ mode: "edit", clients: [] }); // the user lowers the level
+  gate.resolve(); await tick(); await tick();
+  assert.deepEqual(modes, ["edit"]);
 });
