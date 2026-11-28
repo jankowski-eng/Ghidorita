@@ -1,6 +1,7 @@
 import type { Address, SymbolHit } from "../../../protocol";
 import { run } from "./job";
 import { isFailure, type ProgramOperations } from "../renderer/backend";
+import { parseAddr } from "../renderer/address";
 import { addressOf } from "../renderer/parseGoto";
 import { esc } from "./format";
 import { ToolError } from "./types";
@@ -17,6 +18,13 @@ const ambiguous = (input: string, hits: SymbolHit[]) =>
   new ToolError(`"${esc(input, 80)}" is ambiguous: ${hits.slice(0, MAX_LISTED).map(show).join("; ")}${hits.length > MAX_LISTED ? `; … ${hits.length - MAX_LISTED} more` : ""}. Pass one of the addresses.`);
 
 const SEARCH_LIMIT = 500;
+/** "Foo::add" and "ns::cafe" look like `space::hex`: it is an address only when the part before the colons is an address space of the program (listing_info). Unknown spaces: believe the syntax. */
+async function isSpace(s: string, ops: Pick<ProgramOperations, "listing"> | { listing?: undefined }): Promise<boolean> {
+  const space = /^(.+?):+[0-9a-f]{1,16}$/i.exec(s.trim())?.[1];
+  if (!space || !ops.listing) return true;
+  const name = (a: string) => parseAddr(a)?.space.replace(/:+$/, "").toLowerCase();
+  try { return (await ops.listing.info()).ranges.some((r) => name(r.start) === space.toLowerCase()); } catch { return true; }
+}
 
 /**
  * Names or addresses. In order: "0x401000" and "code:1000" are addresses; else the symbols named exactly so (the provider's name index when it has `exactSymbolSearch`:
@@ -25,7 +33,7 @@ const SEARCH_LIMIT = 500;
  * matches more symbols than the substring search can return is an error too (it could hide a second symbol of that name).
  * `functionsOnly` prefers function symbols when the name matches any (what `resolveFunction` wants).
  */
-export async function resolveAddress(input: string, ops: Pick<ProgramOperations, "searches">, signal?: AbortSignal, functionsOnly = false): Promise<Address> {
+export async function resolveAddress(input: string, ops: Pick<ProgramOperations, "searches"> & Partial<Pick<ProgramOperations, "listing">>, signal?: AbortSignal, functionsOnly = false): Promise<Address> {
   const s = String(input ?? "").trim();
   if (!s) throw new ToolError("Give an address or a symbol name.");
   if (/^0x/i.test(s)) { const a = addressOf(s); if (a) return a; throw new ToolError(`Not an address: ${s}. Use 0x401000, code:1000 or a symbol name.`); }
@@ -50,7 +58,7 @@ export async function resolveAddress(input: string, ops: Pick<ProgramOperations,
   // a short bare-hex word ("bad", "cafe") is far more likely a mistyped name than an address: never guess it
   if (BARE_HEX.test(s) && s.length >= 5) return "0x" + BigInt("0x" + s).toString(16);
   const q = addressOf(s);
-  if (q) return q;
+  if (q && await isSpace(s, ops)) return q;
   if (!searchable && exact === null) throw new ToolError(`This backend cannot search symbols by name, so "${esc(s, 80)}" is not an address it can use. Pass an address (0x401000, code:1000).`);
   if (truncated) throw new ToolError(`"${esc(s, 80)}" is contained in ${SEARCH_LIMIT} or more symbol names, too many to resolve by name${exact ? " (and no symbol is named exactly that; names are case-sensitive here)" : ""}. Pass an address, or the exact name.`);
   const near = level((n) => n.toLowerCase().startsWith(lower));

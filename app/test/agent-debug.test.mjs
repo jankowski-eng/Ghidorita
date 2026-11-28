@@ -208,3 +208,20 @@ test("afterSend never sends a command when the call was cancelled before it", as
   await assert.rejects(afterSend(ctx, 1, () => true, async () => { sent++; }), /Cancelled/);
   assert.equal(sent, 0);
 });
+
+test("debug_memory adds the attach offset to a program address; runtime=true takes the address as it is", async () => {
+  const f = fake();
+  f.emit({ ...f.st, offset: "0x8000000" });
+  await t("debug_memory").handler(f.ctx, { address: "0x401000", length: 4 });
+  assert.equal(f.log.at(-1)[1], "0x8401000");
+  await t("debug_memory").handler(f.ctx, { address: "0x7ffe0000", length: 4, runtime: true });
+  assert.equal(f.log.at(-1)[1], "0x7ffe0000");
+  assert.ok("runtime" in t("debug_memory").inputSchema.properties);
+});
+
+test("an abort ends a debugger wait while the command is still being sent", async () => {
+  const f = fake({ dbg: { continue: () => new Promise(() => {}) } }); // the send never returns
+  const p = t("debug_continue").handler(f.ctx, { waitSecs: 60 });
+  setTimeout(() => f.ctl.abort(), 20);
+  await fails(p, /Cancelled/);
+});

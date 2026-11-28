@@ -54,10 +54,10 @@ export const pcode = tool({
 
 export const value_trail = tool({
   name: "value_trail", title: "Value trail", timeoutSecs: 150, capability: ["valueTrail", "decompile"],
-  description: "Where a decompiler variable's value comes from (backward) and goes to (forward) inside one function: the p-code ops (`addr  OP`; the slice stops at calls) and the C lines holding the tokens (S seed, < backward, > forward). Name the variable (`variable`, as in decompile) or point at a token with `line` and `column` (1-based, in decompile's text).",
+  description: "Where a decompiler variable's value comes from (backward) and goes to (forward) inside one function: the p-code ops (`addr  OP`; the slice stops at calls) and the C lines holding the tokens (S seed, < backward, > forward). Name the variable (`variable`, as in decompile) or point at a token with `line` and `column` (1-based; the line numbers decompile prints).",
   inputSchema: schema({
     function: FUNCTION, variable: { type: "string", description: "Variable name: param_1, local_10, iVar1." },
-    line: { type: "integer", minimum: 1, description: "1-based line of decompile's text." }, column: { type: "integer", minimum: 1, description: "1-based column inside the variable token." },
+    line: { type: "integer", minimum: 1, description: "1-based line number as decompile prints it." }, column: { type: "integer", minimum: 1, description: "1-based column inside the variable token." },
     timeoutSecs: TIMEOUT, offset: OFFSET,
   }, ["function"]),
   async handler(ctx, a) {

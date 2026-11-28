@@ -89,8 +89,10 @@ test("export refuses relative and non-normalised paths, writes absolute ones", a
   for (const p of ["out.json", "./out.json", "~/out.json", "/tmp/../etc/x", "/tmp//x", "/tmp/x/."]) assert.match(await msg(tool("export").handler(w.ctx, { kind: "symbols", path: p })), /absolute|normalised/, p);
   assert.match(await msg(tool("export").handler(w.ctx, { kind: "symbols", path: "/tmp/x\ny" })), /control/);
   assert.match(await tool("export").handler(w.ctx, { kind: "header", path: "/tmp/h.h" }), /1 types, 2 functions/);
-  assert.match(await tool("export").handler(w.ctx, { kind: "gzf", path: "C:\\out\\p.gzf" }), /99 bytes/);
+  assert.match(await tool("export").handler(w.ctx, { kind: "gzf", path: "/out/p.gzf" }), /99 bytes/);
   assert.equal(checkPath("/a/b"), "/a/b");
+  assert.equal(checkPath("C:\\out\\p.gzf", "path", true), "C:\\out\\p.gzf"); // a drive letter is a path on Windows only
+  assert.throws(() => checkPath("C:\\out\\p.gzf", "path", false), /must be absolute/);
 });
 
 test("open/close: confirmed below Full, declined, no prompt in Full or headless", async () => {

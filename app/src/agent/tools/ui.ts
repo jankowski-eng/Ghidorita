@@ -42,7 +42,7 @@ export const MAX_HL_ADDRESSES = 200, MAX_HL_RANGES = 20, MAX_HL_LINES = 500;
 interface HlArgs { addresses?: string[]; lines?: { function: string; from: number; to: number }[]; label?: string; clear?: boolean }
 const highlight: ToolDef<HlArgs> = {
   name: "highlight",
-  description: `Mark things for the user in the listing and decompiler, in the value-trail colours: \`addresses\` (rows and the decompiler tokens at them, up to ${MAX_HL_ADDRESSES}) and/or \`lines\` (1-based decompiler lines of a function, as numbered by decompile; up to ${MAX_HL_RANGES} ranges). Replaces your previous highlight; \`clear: true\` removes it; opening another program clears it. Does not move the view: combine with goto.`,
+  description: `Mark things for the user in the listing and decompiler, in the value-trail colours: \`addresses\` (rows and the decompiler tokens at them, up to ${MAX_HL_ADDRESSES}) and/or \`lines\` (1-based decompiler lines of a function, the numbers decompile prints; up to ${MAX_HL_RANGES} ranges). Replaces your previous highlight; \`clear: true\` removes it; opening another program clears it. Does not move the view: combine with goto.`,
   inputSchema: { type: "object", properties: {
     addresses: { type: "array", items: { type: "string", maxLength: 200 }, maxItems: MAX_HL_ADDRESSES, description: "addresses or names" },
     lines: { type: "array", maxItems: MAX_HL_RANGES, items: { type: "object", properties: { function: { type: "string", maxLength: 200 }, from: { type: "integer", minimum: 1 }, to: { type: "integer", minimum: 1 } }, required: ["function", "from", "to"], additionalProperties: false } },

@@ -59,7 +59,7 @@ export const list_functions = tool({
 
 export const decompile = tool({
   name: "decompile", title: "Decompile", timeoutSecs: 120, capability: "decompile",
-  description: "Decompiles a function to C, then the decompiler's warnings. addresses=true appends `// @0x…` (the instruction behind each line), which xrefs on variables and edits need. Large functions are paged with offset.",
+  description: "Decompiles a function to C, each line numbered (the numbers value_trail and highlight take), then the decompiler's warnings. addresses=true appends `// @0x…` (the instruction behind each line), which xrefs on variables and edits need. Large functions are paged with offset.",
   inputSchema: schema({ function: FUNCTION(), timeoutSecs: TIMEOUT, addresses: { type: "boolean", default: false }, offset: OFFSET }, ["function"]),
   async handler(ctx, a) {
     const ops = needProgram(ctx);
@@ -67,7 +67,8 @@ export const decompile = tool({
     const r = await run(ctx, ops.decompiler.decompile({ entry: f.entry, timeoutSecs: int(a.timeoutSecs, DEFAULT_DECOMPILE, 1, MAX_TIMEOUT) }));
     const first = new Map<number, Address>();
     if (a.addresses === true) for (const t of r.tokens) if (t.address && !first.has(t.line)) first.set(t.line, t.address);
-    const lines = r.text.split("\n").map((l, i) => esc(l, 400) + (first.has(i) ? `  // @${first.get(i)}` : ""));
+    const src = r.text.split("\n"), w = String(src.length).length;
+    const lines = src.map((l, i) => `${String(i + 1).padStart(w)}  ${esc(l, 400)}${first.has(i) ? `  // @${first.get(i)}` : ""}`); // the 1-based C line: value_trail and highlight take these numbers, a paged result keeps them
     if (r.warnings?.length) lines.push("", "Decompiler warnings:", ...r.warnings.map((w) => `  ${esc(w, 300)}`));
     return `// ${sym(f.name)} @${f.entry}${r.cached ? " (cached)" : ""}\n${capText(lines, int(a.offset, 0, 0, 1e9))}`;
   },

@@ -144,7 +144,8 @@ test("a huge listing is cut at the cap and the continuation resumes exactly", as
 test("decompile: resolves a name, text then warnings, addresses, backend called with the entry", async () => {
   const f = fake();
   const out = await call("decompile", { function: "main", addresses: true }, f);
-  assert.match(out, /^\/\/ main @0x401000\nint main\(void\)\n\{\n  return 0;  \/\/ @0x401010\n\}/);
+  assert.match(out, /^\/\/ main @0x401000\n1  int main\(void\)\n2  \{\n3    return 0;  \/\/ @0x401010\n4  \}/);
+  assert.match(await call("decompile", { function: "main", offset: 2 }, f), /^\/\/ main @0x401000\n3    return 0;\n4  \}/); // a paged result keeps the real line numbers
   assert.match(out, /Decompiler warnings:\n  WARNING: bad\\nINJECTED$/); // the newline in a warning cannot start a line of its own
   assert.doesNotMatch(await call("decompile", { function: "0x401000" }), /@0x401010/);
   assert.ok(f.calls.includes("decompile"));
