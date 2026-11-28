@@ -15,14 +15,14 @@ const MAX_C = 200_000; // the sidecar's own cap
 
 const defineTypes: ToolDef<{ c: string; category?: string }> = {
   name: "define_types",
-  description: "Define structs, unions, enums, typedefs and function prototypes from C source, as you would write them in a header; one undo step, all or nothing. A type with the same name is replaced (data using it follows); a type the C only uses (`struct Base b;`) is left alone. Built-in names (int, char, uint32_t, ...) work. There is no preprocessor (no #include or #define) and Windows names such as DWORD need a typedef. `category` (e.g. /net) puts the declared types there; default /. On a parse error nothing is defined: fix the C at the reported line and call again. Use data_type to read the result, retype_variable or define_data to apply it.",
+  description: "Define structs, unions, enums, typedefs and function prototypes from C source, as you would write them in a header; one undo step, all or nothing. A type with the same name is replaced (data using it follows); a type the C only uses (`struct Base b;`) is left alone. Built-in names (int, char, uint32_t, ...) work. #include is refused; Windows names such as DWORD need a typedef. `category` (e.g. /net) puts the declared types there; default /. On a parse error nothing is defined: fix the C at the reported line and call again. Use data_type to read the result, retype_variable or define_data to apply it.",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["c"],
     properties: { c: { type: "string", minLength: 1, maxLength: MAX_C, description: "C declarations, e.g. `struct Hdr { uint32_t magic; char name[16]; };`" }, category: { type: "string", description: "Category path starting with /, default /." } },
   },
   // destructive: it replaces same-named types. idempotent: the same C twice leaves the same types.
   annotations: { title: "Define types from C", readOnlyHint: false, destructiveHint: true, idempotentHint: true },
-  access: "edit", capability: ["typeEditing", "parseCTypes"], appOnly: false, timeoutSecs: 60,
+  access: "edit", capability: ["typeEditing", "parseCTypes"], timeoutSecs: 60,
   async handler(ctx, a) {
     const ops = needProgram(ctx);
     let r;

@@ -64,7 +64,7 @@ export interface ToolCtx {
   changes: ChangeView;
   /** aborted when the MCP client cancels or the call times out: cancel `Job`s */
   signal: AbortSignal;
-  /** the MCP client's name (`clientInfo.name`) */
+  /** the connection's identity `<clientInfo.name>#<n>` (attribution.ts `agentName` for display) */
   client: string;
   mode: AccessMode;
   /** Mark a params object as the agent's (attribution.ts): pass the very object you hand to `ops.edits.*`, the change log entry is then tagged with `client`. */

@@ -1,7 +1,7 @@
 import type { Address } from "../../../../protocol";
-import type { Job } from "../../renderer/backend";
+import { run } from "../job";
 import { parseAddr } from "../../renderer/address";
-import { toToolError } from "../errors";
+import { hasTimeout, toToolError } from "../errors";
 import { capPage, capText, esc, int, table } from "../format";
 import { resolveAddress, resolveFunction } from "../resolve";
 import { needProgram, ToolError, type JsonSchema, type ToolCtx, type ToolDef } from "../types";
@@ -14,16 +14,10 @@ const tool = ({ title, handler, ...t }: Def): ToolDef => ({
   ...t, access: "read", annotations: { title, ...ANNOTATIONS },
   async handler(ctx, args) {
     if (ctx.signal.aborted) throw new ToolError("Cancelled: the call was cancelled or timed out.");
-    try { return await handler(ctx, args ?? {}); } catch (e) { throw toToolError(e); }
+    try { return await handler(ctx, args ?? {}); } catch (e) { throw toToolError(e, hasTimeout(t.inputSchema)); }
   },
 });
 const schema = (properties: Record<string, unknown>, required: string[] = []): JsonSchema => ({ type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false });
-async function run<T>(ctx: ToolCtx, job: Job<T>): Promise<T> {
-  const cancel = () => job.cancel();
-  ctx.signal.addEventListener("abort", cancel, { once: true });
-  if (ctx.signal.aborted) cancel();
-  try { return await job.result; } finally { ctx.signal.removeEventListener("abort", cancel); }
-}
 const need = (v: unknown, name: string): string => {
   if (typeof v !== "string" || !v.trim()) throw new ToolError(`${name} is required: a name or an address as a string.`);
   return v;

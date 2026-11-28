@@ -1,4 +1,5 @@
 import type { ActiveSession, ProgramEntry } from "../../../../protocol";
+import { run } from "../job";
 import { offIn } from "../../renderer/address";
 import { toToolError } from "../errors";
 import { capText, esc, int, table } from "../format";
@@ -18,13 +19,6 @@ const guard = <A>(f: (ctx: ToolCtx, a: A) => Promise<string>) => async (ctx: Too
   if (ctx.signal.aborted) throw new ToolError("Cancelled: the call was cancelled or timed out.");
   try { return await f(ctx, a ?? ({} as A)); } catch (e) { throw toToolError(e); }
 };
-/** Awaits a cancellable job, cancelling it when the call is aborted. */
-async function run<T>(ctx: ToolCtx, job: { result: Promise<T>; cancel(): unknown }): Promise<T> {
-  const cancel = () => { void job.cancel(); };
-  ctx.signal.addEventListener("abort", cancel, { once: true });
-  if (ctx.signal.aborted) cancel();
-  try { return await job.result; } finally { ctx.signal.removeEventListener("abort", cancel); }
-}
 
 /** Absolute and already normalised (no `.`, `..` or empty segments, no control characters): the agent names exactly where a file is read or written. */
 export function checkPath(p: unknown, what = "path"): string {

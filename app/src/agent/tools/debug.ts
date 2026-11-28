@@ -1,16 +1,16 @@
 import type { Address, DebugState } from "../../../../protocol";
-import type { Job } from "../../renderer/backend";
+import { run } from "../job";
 import { addrAdd, parseAddr } from "../../renderer/address";
 import { lineForAddress, lineStarts } from "../../renderer/debug";
-import { toToolError } from "../errors";
+import { hasTimeout, toToolError } from "../errors";
 import { capText, esc, hexdump, int, quoted, table } from "../format";
 import { resolveAddress, resolveFunction } from "../resolve";
 import { needProgram, ToolError, type JsonSchema, type ToolCtx, type ToolDef } from "../types";
 
 // The debugger tools (docs/AGENTS_MCP.md, phase 2 stream I). The backend's debug calls return nothing: the new state arrives as `debug_state`,
 // so every command that moves the target registers its listener first, sends, and waits for the matching stop (afterSend).
-// All are "full": attach opens a network connection, stepping runs the user's debuggee. Note the executor runs full tools one at a time, so a
-// waiting command delays the next full call (debug_pause too) until it returns: keep waits short (default 15 s) and poll with debug_state.
+// All are "full": attach opens a network connection, stepping runs the user's debuggee. They are `unqueued`: a waiting command does not block the
+// next call, so debug_pause works while a step or continue waits. Keep waits short (default 15 s) and poll with debug_state.
 
 const ABORTED = "Cancelled while waiting. The target may still be running: call debug_state to see, debug_pause to stop it.";
 const WAIT = { type: "integer", minimum: 0, maximum: 120, default: 15, description: "Seconds to wait for the target to stop before returning (it keeps running; call debug_state with waitSecs to wait on)." };
@@ -23,7 +23,7 @@ const tool = ({ title, hints, handler, ...t }: Def): ToolDef => ({
   ...t, access: "full", unqueued: true, capability: "debugger", annotations: ann(title, hints),
   async handler(ctx, args) {
     if (ctx.signal.aborted) throw new ToolError(ABORTED);
-    try { return await handler(ctx, args ?? {}); } catch (e) { throw toToolError(e); }
+    try { return await handler(ctx, args ?? {}); } catch (e) { throw toToolError(e, hasTimeout(t.inputSchema)); }
   },
 });
 
@@ -48,13 +48,8 @@ export async function afterSend(ctx: ToolCtx, secs: number, ready: (s: DebugStat
   } finally { unsub(); clearTimeout(timer); ctx.signal.removeEventListener("abort", onAbort); }
 }
 
-async function run<T>(ctx: ToolCtx, job: Job<T>): Promise<T> {
-  const cancel = () => job.cancel();
-  ctx.signal.addEventListener("abort", cancel, { once: true });
-  if (ctx.signal.aborted) cancel();
-  try { return await job.result; } finally { ctx.signal.removeEventListener("abort", cancel); }
-}
 
+const DECOMPILE_SECS = 60; // a statement step or a stop report must not sit on the sidecar's 30 s default
 const NOT_ATTACHED = "Not attached to a target. Ask the user for the gdbstub host and port (QEMU's -gdb), then call debug_attach.";
 const RUNNING = "The target is running. Call debug_state with waitSecs to wait for a stop, or debug_pause to stop it.";
 /** The state before a command, with the refusals every moving command shares. */
@@ -84,7 +79,7 @@ async function where(ctx: ToolCtx, address: Address): Promise<string> {
     const a = parseAddr(address), e = parseAddr(f.entry), off = a && e && a.off >= e.off ? a.off - e.off : null;
     let line = "";
     if (ctx.backend.capabilities.has("decompile")) {
-      const d = await run(ctx, ops.decompiler.decompile({ entry: f.entry })).catch(() => null);
+      const d = await run(ctx, ops.decompiler.decompile({ entry: f.entry, timeoutSecs: DECOMPILE_SECS })).catch(() => null);
       const n = d ? lineForAddress(d.tokens, address) : null;
       if (d && n !== null) line = `  | ${esc(d.text.split("\n")[n]?.trim() ?? "", 200)}`;
     }
@@ -154,7 +149,7 @@ const debug_step = tool({
     let boundaries: Address[] | undefined, note = "";
     if (mode === "statement" || mode === "into") {
       const f = base.address && ctx.backend.capabilities.has("decompile") ? await ops.functions.containing({ address: base.address }) : null;
-      if (f) boundaries = lineStarts((await run(ctx, ops.decompiler.decompile({ entry: f.entry }))).tokens);
+      if (f) boundaries = lineStarts((await run(ctx, ops.decompiler.decompile({ entry: f.entry, timeoutSecs: DECOMPILE_SECS }))).tokens);
       if (!boundaries?.length) { boundaries = undefined; note = "No decompiler statements here: stepped one instruction.\n"; }
     }
     const m = boundaries ? mode : mode === "out" ? "out" : "instruction";

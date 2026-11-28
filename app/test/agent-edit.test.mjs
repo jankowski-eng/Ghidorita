@@ -312,3 +312,24 @@ test("undo_agent_edit says that attribution is per connection, so edits from bef
   const d = tool("undo_agent_edit").description;
   assert.match(d, /per connection/); assert.match(d, /reconnected/); assert.match(d, /Ghidorita restarted/); assert.match(d, /Cmd\+Z/);
 });
+
+test("variable edits take timeoutSecs and pass it on; other edits' timeouts do not suggest it", async () => {
+  const w = world();
+  await tool("rename_variable").handler(w.ctx, { function: "main", variable: "a", newName: "b", timeoutSecs: 200 });
+  await tool("retype_variable").handler(w.ctx, { function: "main", variable: "a", type: "int", timeoutSecs: 999 });
+  assert.deepEqual(w.seen.map((s) => s.p.timeoutSecs), [200, 240]);
+  for (const n of ["rename_variable", "retype_variable"]) assert.ok("timeoutSecs" in tool(n).inputSchema.properties);
+  const m = await msg(tool("rename_variable").handler(world({ fails: { renameVariable: [new BackendError("timeout", "slow")] } }).ctx, { function: "main", variable: "a", newName: "b" }));
+  assert.match(m, /larger timeoutSecs/);
+  const m2 = await msg(tool("define_data").handler(world({ fails: { defineData: [new BackendError("timeout", "slow")] } }).ctx, { address: "0x401000", type: "int" }));
+  assert.doesNotMatch(m2, /timeoutSecs/);
+});
+
+test("busy: the advice follows what the backend says is busy", async () => {
+  const say = async (m) => msg(tool("define_data").handler(world({ fails: { defineData: [new BackendError("busy", m)] } }).ctx, { address: "0x401000", type: "int" }));
+  assert.match(await say("analysis running"), /wait_for_analysis/);
+  assert.match(await say("open_binary in progress"), /call status shortly/);
+  for (const m of ["The target moved on while the values were computed", "The target is changing state; try again", "Already attached to 1.2.3.4:5"]) assert.match(await say(m), /call debug_state/);
+  const other = await say("something else");
+  assert.equal(other, "Busy: something else.");
+});

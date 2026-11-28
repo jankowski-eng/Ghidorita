@@ -9,12 +9,12 @@ import { needProgram, ToolError, type JsonSchema, type ToolAnnotations, type Too
  * change log, so the identity is the attribution. Never copy or spread between tag and call.
  * One retry when the backend says `cancelled` (a variable edit that another write raced); a fresh tagged object per attempt, none once aborted.
  */
-async function attempt<T>(ctx: ToolCtx, send: () => Promise<T>): Promise<T> {
+async function attempt<T>(ctx: ToolCtx, send: () => Promise<T>, canRaiseTimeout = false): Promise<T> {
   // a call cancelled (or access switched off) while the name was still being resolved must not reach the sidecar: check right before each write
   const call = () => { if (ctx.signal.aborted) throw new ToolError("Cancelled."); return send(); };
   try { return await call(); } catch (e) {
-    if (!isKind(e, "cancelled") || ctx.signal.aborted) throw toToolError(e);
-    try { return await call(); } catch (e2) { throw toToolError(e2); }
+    if (!isKind(e, "cancelled") || ctx.signal.aborted) throw toToolError(e, canRaiseTimeout);
+    try { return await call(); } catch (e2) { throw toToolError(e2, canRaiseTimeout); }
   }
 }
 
@@ -23,7 +23,9 @@ const obj = (properties: Record<string, unknown>, required: string[]): JsonSchem
 const ann = (title: string, destructiveHint: boolean, idempotentHint: boolean): ToolAnnotations => ({ title, readOnlyHint: false, destructiveHint, idempotentHint });
 const FN = str("Function name or address (0x401000, main, FUN_00401000).");
 const AT = str("Address or symbol name.");
-const SLOW = 90; // a variable edit decompiles first (sidecar default 30 s), and may run twice
+const timeout = (a: { timeoutSecs?: number }) => (typeof a.timeoutSecs === "number" ? { timeoutSecs: Math.min(240, Math.max(1, Math.trunc(a.timeoutSecs))) } : {});
+const SLOW = 90; // a variable edit decompiles first (the sidecar's own limit is 30 s unless raised), and may run twice
+const TIMEOUT = { type: "integer", minimum: 1, maximum: 240, description: "Decompiler timeout in seconds (default 30, at most 240); raise it on a Timeout error for a big function." };
 
 const renameSymbol: ToolDef<{ target: string; newName: string }> = {
   name: "rename_symbol",
@@ -49,26 +51,26 @@ const createLabel: ToolDef<{ address: string; name: string }> = {
   },
 };
 
-const renameVariable: ToolDef<{ function: string; variable: string; newName: string }> = {
+const renameVariable: ToolDef<{ function: string; variable: string; newName: string; timeoutSecs?: number }> = {
   name: "rename_variable",
   description: "Rename a local variable or parameter as the decompiler shows it (e.g. local_10, param_1). Decompile first to see the names; they can change after an edit.",
-  inputSchema: obj({ function: FN, variable: str("The variable's current name."), newName: str("The new name.") }, ["function", "variable", "newName"]),
+  inputSchema: obj({ function: FN, variable: str("The variable's current name."), newName: str("The new name."), timeoutSecs: TIMEOUT }, ["function", "variable", "newName"]),
   annotations: ann("Rename variable", false, true), access: "edit", capability: "variableEditing", timeoutSecs: SLOW,
   async handler(ctx, a) {
     const ops = needProgram(ctx), f = await resolveFunction(a.function, ops, ctx.signal);
-    await attempt(ctx, () => ops.edits.renameVariable(ctx.tag({ entry: f.entry, name: a.variable, newName: a.newName })));
+    await attempt(ctx, () => ops.edits.renameVariable(ctx.tag({ entry: f.entry, name: a.variable, newName: a.newName, ...timeout(a) })), true);
     return `Renamed ${clip(a.variable, 120)} to ${clip(a.newName, 120)} in ${clip(f.name, 120)} (${f.entry}). Decompile again: other names may have changed.`;
   },
 };
 
-const retypeVariable: ToolDef<{ function: string; variable: string; type: string }> = {
+const retypeVariable: ToolDef<{ function: string; variable: string; type: string; timeoutSecs?: number }> = {
   name: "retype_variable",
   description: "Change the data type of a local variable or parameter. The type is a name or path as define_data takes it (int, char *, /dword, MyStruct *).",
-  inputSchema: obj({ function: FN, variable: str("The variable's current name."), type: str("The new data type.") }, ["function", "variable", "type"]),
+  inputSchema: obj({ function: FN, variable: str("The variable's current name."), type: str("The new data type."), timeoutSecs: TIMEOUT }, ["function", "variable", "type"]),
   annotations: ann("Retype variable", true, true), access: "edit", capability: "variableEditing", timeoutSecs: SLOW,
   async handler(ctx, a) {
     const ops = needProgram(ctx), f = await resolveFunction(a.function, ops, ctx.signal);
-    await attempt(ctx, () => ops.edits.retypeVariable(ctx.tag({ entry: f.entry, name: a.variable, dataType: a.type })));
+    await attempt(ctx, () => ops.edits.retypeVariable(ctx.tag({ entry: f.entry, name: a.variable, dataType: a.type, ...timeout(a) })), true);
     return `Retyped ${clip(a.variable, 120)} as ${clip(a.type, 120)} in ${clip(f.name, 120)} (${f.entry}). Decompile again to see the effect.`;
   },
 };

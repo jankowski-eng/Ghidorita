@@ -34,7 +34,7 @@ test("define_types: an edit tool with both capabilities, destructive and idempot
   assert.equal(tool.name, "define_types");
   assert.equal(tool.access, "edit");
   assert.deepEqual(tool.capability, ["typeEditing", "parseCTypes"]);
-  assert.equal(tool.appOnly, false);
+  assert.ok(!tool.appOnly);
   assert.deepEqual({ ...tool.annotations }, { title: "Define types from C", readOnlyHint: false, destructiveHint: true, idempotentHint: true });
   assert.equal(tool.inputSchema.properties.c.maxLength, 200_000);
   assert.ok(TOOLS.includes(tool), "registered in the one tool table");

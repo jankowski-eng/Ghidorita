@@ -1,7 +1,7 @@
 import type { Address, AnalysisState, Capability, DataTypeDetail, ListingRow, XrefTo } from "../../../../protocol";
-import type { Job } from "../../renderer/backend";
+import { run } from "../job";
 import { parseAddr } from "../../renderer/address";
-import { toToolError } from "../errors";
+import { hasTimeout, toToolError } from "../errors";
 import { capPage, capText, esc, fits, hexdump, int, MAX_CHARS, nextAddr, quoted, table } from "../format";
 import { resolveAddress, resolveFunction } from "../resolve";
 import { needProgram, ToolError, type JsonSchema, type ToolCtx, type ToolDef } from "../types";
@@ -17,18 +17,11 @@ const tool = ({ title, handler, ...t }: Def): ToolDef => ({
   ...t, access: "read", annotations: { title, ...ANNOTATIONS },
   async handler(ctx, args) {
     if (ctx.signal.aborted) throw new ToolError(CANCELLED);
-    try { return await handler(ctx, args ?? {}); } catch (e) { throw toToolError(e); }
+    try { return await handler(ctx, args ?? {}); } catch (e) { throw toToolError(e, hasTimeout(t.inputSchema)); }
   },
 });
 const schema = (properties: Record<string, unknown>, required: string[] = []): JsonSchema => ({ type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false });
 
-/** Runs a `Job`, cancelling it when the call is aborted. */
-async function run<T>(ctx: ToolCtx, job: Job<T>): Promise<T> {
-  const cancel = () => job.cancel();
-  ctx.signal.addEventListener("abort", cancel, { once: true });
-  if (ctx.signal.aborted) cancel();
-  try { return await job.result; } finally { ctx.signal.removeEventListener("abort", cancel); }
-}
 const need = (v: unknown, name: string): string => {
   if (typeof v !== "string" || !v.trim()) throw new ToolError(`${name} is required: a name or an address as a string.`);
   return v;
@@ -138,6 +131,12 @@ export const disassemble = tool({
 
 const toLine = (x: XrefTo, use = false) => [x.from, x.kind + (use ? " (decompiler use)" : ""), x.function ? sym(x.function) : ""];
 const XREF_FETCH = 1000;
+/** capText for a list fetched with a cap: when the fetch hit the cap more may exist beyond it, and offset cannot reach them, so say to narrow the request. */
+function cappedText(lines: string[], offset: number, limit: number, cap: number): string {
+  const hit = lines.length >= cap;
+  const page = hit && offset >= lines.length ? "" : capText(lines, offset, limit);
+  return hit && offset + limit >= lines.length ? [page, `… the first ${cap} results only; more may exist beyond them: narrow the request`].filter(Boolean).join("\n") : page;
+}
 
 export const xrefs = tool({
   name: "xrefs", title: "References", timeoutSecs: 150, capability: "references",
@@ -146,7 +145,7 @@ export const xrefs = tool({
     target: { type: "string", description: "Address or name; with `function`: a variable name." },
     direction: { type: "string", enum: ["to", "from"], default: "to" },
     function: FUNCTION("Only for variables: the function the variable is in."),
-    offset: OFFSET, limit: limitOf(200, 1000),
+    offset: OFFSET, limit: limitOf(200, 1000), timeoutSecs: TIMEOUT,
   }, ["target"]),
   async handler(ctx, a) {
     const ops = needProgram(ctx);
@@ -157,8 +156,8 @@ export const xrefs = tool({
       const f = await resolveFunction(a.function, ops, ctx.signal);
       let rows = await ops.references.xrefsToVariable({ entry: f.entry, name: target, limit: XREF_FETCH });
       let use = false;
-      if (!rows.length) { rows = await run(ctx, ops.references.variableUses({ entry: f.entry, name: target })); use = true; }
-      return `${note(rows.length, `${use ? "decompiler uses" : "references"} of ${sym(target)} in ${sym(f.name)}`)}\n${capText(table(rows.map((x) => toLine(x, use))), offset, limit)}`;
+      if (!rows.length) { rows = await run(ctx, ops.references.variableUses({ entry: f.entry, name: target, timeoutSecs: int(a.timeoutSecs, DEFAULT_DECOMPILE, 1, MAX_TIMEOUT) })); use = true; }
+      return `${note(rows.length, `${use ? "decompiler uses" : "references"} of ${sym(target)} in ${sym(f.name)}`)}\n${cappedText(table(rows.map((x) => toLine(x, use))), offset, limit, XREF_FETCH)}`;
     }
     const address = await resolveAddress(target, ops, ctx.signal);
     if (a.direction === "from") {
@@ -166,7 +165,7 @@ export const xrefs = tool({
       return `${rows.length} references from ${address}\n${capText(table(rows.map((x) => [addrText(x.to, x.target), x.kind, x.label ? sym(x.label) : ""])), offset, limit)}`;
     }
     const rows = await ops.references.xrefsTo({ address, limit: XREF_FETCH });
-    return `${note(rows.length, `references to ${address}`)}\n${capText(table(rows.map((x) => toLine(x))), offset, limit)}`;
+    return `${note(rows.length, `references to ${address}`)}\n${cappedText(table(rows.map((x) => toLine(x))), offset, limit, XREF_FETCH)}`;
   },
 });
 
@@ -245,7 +244,8 @@ export const search = tool({
       const want = Math.min(1000, offset + limit + 1);
       const hits = await run(ctx, ops.searches.searchSymbols({ query, limit: want }));
       const lines = table(hits.map((h) => [h.address, h.kind, String(h.refs ?? "-"), sym(h.name)]));
-      return `${hits.length >= want && want >= 1000 ? "1000+" : hits.length} symbols matching ${quoted(query)}\n${capText(lines, offset, limit)}`;
+      const count = hits.length < want ? hits.length : want >= 1000 ? "1000+" : `more than ${want - 1}`; // the fetch is one past the page, or capped at 1000
+      return `${count} symbols matching ${quoted(query)}\n${cappedText(lines, offset, limit, 1000)}`;
     }
     if (kind === "strings") {
       has("strings", "strings");

@@ -141,9 +141,10 @@ test("toToolError: each failure kind becomes an instruction; ToolError and abort
   const out = await build({ stdin: { contents: `export * from "./agent/errors"; export { BackendError } from "./renderer/backend";`, resolveDir: root, loader: "ts" }, bundle: true, format: "esm", write: false, platform: "node" });
   const { toToolError, isKind, BackendError } = await import("data:text/javascript," + encodeURIComponent(out.outputFiles[0].text));
   const m = (kind) => toToolError(new BackendError(kind, "boom")).message;
-  assert.match(m("busy"), /wait_for_analysis/);
+  assert.match(m("busy"), /^Busy: boom\./);
   assert.match(m("stale"), /Call status/); assert.match(m("noProgram"), /Call status/);
-  assert.match(m("timeout"), /timeoutSecs/);
+  assert.match(m("timeout"), /smaller target/); assert.doesNotMatch(m("timeout"), /timeoutSecs/);
+  assert.match(toToolError(new BackendError("timeout", "x"), true).message, /larger timeoutSecs/);
   assert.match(m("cancelled"), /retry/);
   assert.match(m("notFound"), /boom/);
   assert.equal(toToolError(new BackendError("busy", "b")).constructor.name, "ToolError");
