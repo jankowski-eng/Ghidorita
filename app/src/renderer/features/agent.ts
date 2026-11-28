@@ -93,15 +93,21 @@ export function useAgent(tabs: TabsApi, go: (a: Address, s: Source) => Promise<v
         goto: (a) => latest.current.go(a, "agent"),
         // s.open and s.closeProgram swallow their failures (the window shows them): the tools read the outcome back from the backend
         openProgram: async (t, signal) => {
-          const onAbort = () => s.cancelOpen();
+          // only an open this call started may be cancelled: the store's current open job could be the user's own import
+          let started = false;
+          const onAbort = () => { if (started) s.cancelOpen(); };
           signal?.addEventListener("abort", onAbort, { once: true });
-          try {
+          const begin = () => {
             if (signal?.aborted) throw new ToolError("cancelled before it started");
-            if ("path" in t) await s.open(t.path, {}, undefined, "background");
+            if (s.blocked()) throw new ToolError("The window is busy (an open or a save is in progress). Try again in a moment.");
+            started = true; // open() starts synchronously from here, so the job it creates is ours
+          };
+          try {
+            if ("path" in t) { begin(); await s.open(t.path, {}, undefined, "background"); }
             else {
               const entry = (await s.backend.projects.list()).find((e) => e.programId === t.programId);
               if (!entry) throw new ToolError("That stored program no longer exists.");
-              if (signal?.aborted) throw new ToolError("cancelled before it started"); // the lookup was pending: there was no open job to cancel
+              begin();
               await s.open(entry.name, {}, entry, "background");
             }
           } finally { signal?.removeEventListener("abort", onAbort); }

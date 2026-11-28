@@ -194,10 +194,17 @@ const debug_breakpoint = tool({
   async handler(ctx, a) {
     const ops = needProgram(ctx);
     if (typeof a.address !== "string") throw new ToolError("address is required: a name or an address as a string.");
-    const at = await resolveAddress(a.address, ops, ctx.signal), was = (await ops.debug.status()).breakpoints.some((b) => b.toLowerCase() === at.toLowerCase());
     if (a.set !== undefined && typeof a.set !== "boolean") throw new ToolError("set must be true, false or left out.");
-    if (a.set === undefined || a.set === !was) await ops.debug.breakpoint({ address: at });
-    return `Breakpoint ${a.set === undefined ? (was ? "cleared" : "set") : a.set ? (was ? "already set" : "set") : (was ? "cleared" : "already clear")} at ${at}.`;
+    const at = await resolveAddress(a.address, ops, ctx.signal);
+    const has = async () => (await ops.debug.status()).breakpoints.some((b) => b.toLowerCase() === at.toLowerCase());
+    const was = await has();
+    let now = was;
+    if (a.set === undefined || a.set === !was) { await ops.debug.breakpoint({ address: at }); now = await has(); }
+    if (a.set !== undefined && now !== a.set) { // it changed between the read and the toggle (the user clicked, or another call): one corrective toggle, then the real state is what counts
+      await ops.debug.breakpoint({ address: at }); now = await has();
+      if (now !== a.set) throw new ToolError(`The breakpoint at ${at} is ${now ? "set" : "clear"}, not ${a.set ? "set" : "clear"}: something else is changing it. Check debug_state.`);
+    }
+    return `Breakpoint ${was === now && a.set !== undefined ? (now ? "already set" : "already clear") : now ? "set" : "cleared"} at ${at}.`;
   },
 });
 

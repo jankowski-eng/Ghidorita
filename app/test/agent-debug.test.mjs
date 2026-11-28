@@ -165,6 +165,17 @@ test("debug_state: running waits; stopped answers at once; a stop between the st
   assert.equal(g.listeners.size, 0);
 });
 
+test("debug_breakpoint: a state that changed between the read and the toggle ends as asked or is reported; the reply is the real state", async () => {
+  const f = fake();
+  await f.dbg.breakpoint({ address: "0x401000" }); // the user sets it...
+  const real = f.dbg.status; let first = true;
+  f.dbg.status = async () => (first ? ((first = false), { ...(await real()), breakpoints: [] }) : real()); // ...but our first read is stale
+  assert.match(await t("debug_breakpoint").handler(f.ctx, { address: "0x401000", set: true }), /^Breakpoint set at/);
+  assert.deepEqual(f.st.breakpoints, ["0x401000"], "the stale read did not clear it");
+  const g = fake(); g.dbg.breakpoint = async () => {}; // nothing ever changes it
+  await fails(t("debug_breakpoint").handler(g.ctx, { address: "0x401000", set: true }), /something else is changing it/);
+});
+
 test("pause, breakpoint toggle, detach", async () => {
   const f = fake(); f.emit({ ...f.st, state: "running" });
   f.dbg.onCmd = () => f.stopAt("0x401014");
