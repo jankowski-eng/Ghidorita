@@ -52,12 +52,15 @@ const undoState = () => ({ canUndo: undoStack.length > 0, canRedo: redoStack.len
 const decompCache = new Set();
 const changed = (notify, ranges, kinds) => { dirty = true; decompCache.clear(); notify("program_changed", { ranges, kinds, undo: undoState() }); };
 const busyAnalysis = () => { if (an.state === "running") throw { code: -32005, message: "Busy: analysis running" }; };
+const snap = (x) => JSON.stringify(x, (_k, v) => (v instanceof Map ? [...v] : v instanceof Set ? [...v] : v)); // Maps and Sets compared by content
 function edit(name, notify, ranges, kinds, fn) { // fn validates first, then mutates S; undo/redo restore whole-state snapshots
   busyAnalysis(); // like the sidecar: Ghidra's analysis is one open transaction, an edit would join it (protocol.md, Analysis)
   const before = structuredClone(S);
   let result;
   try { result = fn() ?? {}; } catch (e) { S = before; throw e; } // like a rolled-back Ghidra transaction
-  undoStack.push({ name, before, after: structuredClone(S) }); redoStack.length = 0; dirty = true;
+  const after = structuredClone(S);
+  if (snap(after) === snap(before)) return result; // like Ghidra: an edit that changed nothing commits no undo step, and reports no undoName
+  undoStack.push({ name, before, after }); redoStack.length = 0; dirty = true;
   changed(notify, ranges, kinds);
   return { ...result, undoName: name }; // like the sidecar: every edit result names the undo step it committed
 }
@@ -462,7 +465,7 @@ const handlers = {
     if (typeof query !== "string") bad("query");
     if (exact !== undefined && typeof exact !== "boolean") bad("exact");
     const lim = parseInt0(limit, 100, "limit"), q = query.toLowerCase(), out = [];
-    if (exact) return symbols().filter((r) => r.address && r.name === query.trim()).slice(0, lim).map((r) => ({ name: r.name, address: r.address, kind: r.kind }));
+    if (exact) return symbols().filter((r) => r.address && r.name === query.trim()).sort((x, y) => parseAddr(x.address) - parseAddr(y.address)).slice(0, lim).map((r) => ({ name: r.name, address: r.address, kind: r.kind }));
     for (const r of symbols()) {
       if (out.length >= lim) break;
       if (r.address && r.name.toLowerCase().includes(q)) out.push({ name: r.name, address: r.address, kind: r.kind });
@@ -990,7 +993,7 @@ const handlers = {
     return { saved: true, undoHistoryCleared: true };
   },
   undo({ expect } = {}, notify) {
-    if (expect !== undefined) { // like the sidecar: undo only the step the caller named, else Cancelled and nothing happens
+    if (expect !== undefined && expect !== null) { // like the sidecar: undo only the step the caller named, else Cancelled and nothing happens
       if (typeof expect !== "string") bad("expect");
       const top = undoStack.at(-1)?.name;
       if (undoStack.length && top !== expect) throw { code: -32002, message: `the top undo step is '${top}', not '${expect}'; nothing was undone` };

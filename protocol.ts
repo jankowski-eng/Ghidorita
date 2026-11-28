@@ -236,8 +236,8 @@ export interface Methods {
   function_calls: { params: { entry: Address }; result: FunctionCalls };
   // Bookmarks (Ghidra's BookmarkManager). list_bookmarks on the scan lane (cancel_search); set/remove are edits on R (one undo step each) that announce program_changed kind "bookmark" with the address. Capability "bookmarks".
   list_bookmarks: { params: ListBookmarksParams; result: { total: number; types: { type: string; count: number }[]; items: BookmarkItem[] } };
-  set_bookmark: { params: { address: Address; category: string; comment: string }; result: {} };
-  remove_bookmark: { params: { address: Address; type: string; category?: string }; result: {} }; // category omitted = every category of that type at the address (explicit "remove all here"; a row passes its own)
+  set_bookmark: { params: { address: Address; category: string; comment: string }; result: Edited };
+  remove_bookmark: { params: { address: Address; type: string; category?: string }; result: Edited }; // category omitted = every category of that type at the address (explicit "remove all here"; a row passes its own)
   xrefs_to: { params: { address: Address; limit?: number }; result: XrefTo[] };
   xrefs_to_variable: { params: { entry: Address; name: string; limit?: number }; result: XrefTo[] };
   // Uses of a decompiler local variable (iVar1, unaff_RDI...) inside one function: kind "write" = definition, "read" = use. Decompiler lane, cancellable with cancel_decompile.
@@ -260,7 +260,7 @@ export interface Methods {
   rename_symbol: { params: { address: Address; newName: string }; result: Edited };
   create_label: { params: { address: Address; name: string }; result: Edited }; // where no symbol exists; InvalidArgument if one does (use rename_symbol)
   set_comment: { params: { address: Address; kind: CommentKind; text: string }; result: Edited }; // empty text clears
-  create_function: { params: { address: Address; name?: string }; result: { entry: Address; name: string } };
+  create_function: { params: { address: Address; name?: string }; result: { entry: Address; name: string } & Edited };
   set_function_signature: { params: { entry: Address; signature: string }; result: Edited };
   // rename/retype_variable decompile first (thread R): Timeout after timeoutSecs (default 30), cancellable with cancel_decompile {id}
   rename_variable: { params: { entry: Address; name: string; newName: string; timeoutSecs?: number }; result: Edited };
@@ -282,22 +282,22 @@ export interface Methods {
   // clear_code: Ghidra's ClearCmd (code, data, references; not symbols/comments); `length` bytes from `address` (default: the code unit at address).
   clear_code: { params: { address: Address; length?: number }; result: Edited };
   // ---- data type edits (program's own types only; one transaction each, undo label in protocol.md) ----
-  create_data_type: { params: { kind: "struct" | "union" | "enum" | "typedef" | "pointer" | "category"; name?: string; category?: string; size?: number; base?: string }; result: { path: string } };
+  create_data_type: { params: { kind: "struct" | "union" | "enum" | "typedef" | "pointer" | "category"; name?: string; category?: string; size?: number; base?: string }; result: { path: string } & Edited };
   delete_data_type: { params: { path: string; category?: boolean }; result: Edited };
-  rename_data_type: { params: { path: string; newName: string }; result: { path: string } };
+  rename_data_type: { params: { path: string; newName: string }; result: { path: string } & Edited };
   edit_struct: { params: { path: string; op: StructOp }; result: Edited };
   edit_enum: { params: { path: string; op: EnumOp }; result: Edited };
   // Struct from the data items in [address, address+length) (instructions refused), applied at address unless apply=false; one transaction.
-  create_struct_from_data: { params: { address: Address; length: number; name: string; category?: string; apply?: boolean }; result: { path: string } };
+  create_struct_from_data: { params: { address: Address; length: number; name: string; category?: string; apply?: boolean }; result: { path: string } & Edited };
   // Ghidra's CParser (capability "parseCTypes", needs "typeEditing"): C declarations (struct, union, enum, typedef, function prototypes; no preprocessor) become types, one transaction "Define types from C", all or nothing. Same-named types are replaced; an identical one is left alone and listed in neither array. `category` (default "/", must start with "/") is where the declared types go (prototypes too). Paths are sorted. InvalidArgument for a parse error (Ghidra's message, with the line where it has one), empty or over-long (200 000 characters) `c`, a bad category. Busy while analysis runs.
-  parse_c_types: { params: { c: string; category?: string }; result: { created: string[]; replaced: string[] } };
+  parse_c_types: { params: { c: string; category?: string }; result: { created: string[]; replaced: string[] } & Edited };
   // Ghidra's Auto Create Structure on a decompiler variable: infers a struct from the field accesses through it, retypes the variable to a pointer to it; one transaction. structName default: Ghidra's unique name in /auto_structs.
-  auto_create_structure: { params: { entry: Address; name: string; structName?: string; timeoutSecs?: number }; result: { path: string } };
+  auto_create_structure: { params: { entry: Address; name: string; structName?: string; timeoutSecs?: number }; result: { path: string } & Edited };
   // ---- patching (capability "patch", protocol.md "Patching") ----
   // Assembles one instruction with Ghidra's assembler for the program's language; nothing is written. Scan lane (the first call per language builds the grammar), cancellable with cancel_search. InvalidArgument names what was rejected.
   assemble_instruction: { params: { address: Address; text: string }; result: AssembledInstruction };
   // Writes the bytes over the code unit at `address`: one transaction "Patch instruction at <address>", range re-disassembled, original bytes kept in a program property map. Longer than the unit = InvalidArgument unless overwriteFollowing.
-  patch_instruction: { params: { address: Address; bytes: string; overwriteFollowing?: boolean }; result: { address: Address; length: number; replaced: number; overwritten: number } };
+  patch_instruction: { params: { address: Address; bytes: string; overwriteFollowing?: boolean }; result: { address: Address; length: number; replaced: number; overwritten: number } & Edited };
   // The bytes that differ from what the file had, as runs of adjacent addresses (address order, at most 10000 runs).
   list_patches: { params: {}; result: PatchedRange[] };
   // ---- persistence ----
