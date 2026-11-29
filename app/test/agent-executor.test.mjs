@@ -268,6 +268,28 @@ test("trackFunctions: a program_changed that arrives BEFORE its edit's reply dec
   record({ id: 5, undoName: "Set comment" }); assert.equal(t.list(), null); // an entry with no notification yet (reply first) still marks it
 });
 
+test("trackFunctions: a reply-first rename's later notification is paired and never reused, so a following undo marks the list stale; events older than 5 s never pair", () => {
+  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a", entry: "0x1" }] }, fire, logged, clock = 1_000_000;
+  const realNow = Date.now; Date.now = () => clock;
+  try {
+    const log = { items: [], subscribe: (f) => { logged = f; return () => {}; } };
+    const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => {}; } }, log);
+    log.items = [{ id: 1, undoName: "Rename to x", undone: false }]; logged(); // the reply first: stale
+    assert.equal(t.list(), null);
+    fire({ ranges: null, kinds: ["symbol"], undo: { undoName: "Rename to x" } }); // its notification pairs with the waiting entry, nothing is left over
+    st = { ...st, funcs: [{ name: "x", entry: "0x1" }] }; assert.equal(t.list(), st.funcs); // the refetch landed
+    log.items = [{ id: 1, undoName: "Rename to x", undone: true }]; logged(); // undo_agent_edit: reply first again
+    assert.equal(t.list(), null); // it must not have consumed the old notification
+    fire({ ranges: null, kinds: ["symbol"], undo: { redoName: "Rename to x" } });
+    st = { ...st, funcs: [{ name: "a", entry: "0x1" }] }; assert.equal(t.list(), st.funcs);
+    // a notification that waited longer than 5 s does not pair with a later entry
+    fire({ ranges: [], kinds: ["comment"], undo: { undoName: "Set comment" } });
+    clock += 6000;
+    log.items = [...log.items, { id: 2, undoName: "Set comment", undone: false }]; logged();
+    assert.equal(t.list(), null);
+  } finally { Date.now = realNow; }
+});
+
 test("a queued edit does not run against a program opened while it waited", async () => {
   const gate = deferred(); let ran = [];
   const w = (name, wait) => ({ name, access: "edit", handler: async (c) => { await wait; ran.push([name, c.session.sessionId]); return name; } });
