@@ -7,6 +7,7 @@ from ..core.errors import CANCELLED, INTERNAL, INVALID, NOT_FOUND, TIMEOUT, RpcE
 from ..core.jscans import scans
 from ..core.rpc import rpc
 from .decompile import decompile_for_edit, union_of
+from .edits import Edits
 
 
 class HighVars:
@@ -92,7 +93,7 @@ class HighVars:
 
         def go(prog, func, hf, sym):
             dtm = prog.getDataTypeManager()
-            dt = DataTypeParser(dtm, dtm, None, AllowedDataTypes.FIXED_LENGTH).parse(dataType)
+            dt = Edits.by_path(dtm, dataType) or DataTypeParser(dtm, dtm, None, AllowedDataTypes.FIXED_LENGTH).parse(dataType)
             if dt is None or dt.getLength() <= 0:
                 raise RpcError(INVALID, "type %r has no fixed size" % dataType)
             dt = dtm.resolve(dt, DataTypeConflictHandler.DEFAULT_HANDLER)

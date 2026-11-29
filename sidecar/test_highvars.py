@@ -98,6 +98,7 @@ def test_structure_inference_callees_and_cancellation(sc, tmp_path, monkeypatch)
 
             existing = (await call("create_data_type", kind="struct", name="Existing"))["path"]
             await call("edit_struct", path=existing, op={"op": "add", "type": "int", "name": "first", "comment": "keep"})
+            await call("retype_variable", entry=BASE, name="p", dataType=existing + " *")  # a category path with a pointer suffix, as define_data takes it
             await call("retype_variable", entry=BASE, name="p", dataType="Existing *")
             assert bare(await call("auto_create_structure", entry=BASE, name="p")) == {"path": existing}
             fields = [c for c in (await call("get_data_type", path=existing))["components"] if not c["undefined"]]
