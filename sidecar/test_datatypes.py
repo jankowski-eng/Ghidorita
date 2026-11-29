@@ -499,3 +499,13 @@ def test_parse_c_types_parser_messages_fail_whole(sc):
     for p in ("/Ok", "/DE"):
         with pytest.raises(RpcError):
             sc.get_data_type(p)
+
+
+def test_parse_c_types_equivalent_struct_and_function_of_one_name_with_category(sc):
+    cprog(sc, "t_cparse_stat_equiv")
+    sc.parse_c_types("struct stat {int x;};", category="/posix")
+    top_before = top(sc)
+    with pytest.raises(RpcError) as e:  # the struct is equivalent to the program's, so it is not "declared" anew: the collision with the prototype must still be caught
+        sc.parse_c_types("struct stat {int x;}; int stat(const char *p, struct stat *s);", category="/posix")
+    assert e.value.code == INVALID and "stat" in str(e.value) and "more than once" in str(e.value)
+    assert top(sc) == top_before

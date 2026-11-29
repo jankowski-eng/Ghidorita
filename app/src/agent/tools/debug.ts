@@ -34,8 +34,9 @@ const tool = ({ title, hints, handler, ...t }: Def): ToolDef => ({
 export async function afterSend(ctx: ToolCtx, secs: number, ready: (s: DebugState) => boolean, send: () => Promise<DebugState | void>): Promise<DebugState | null> {
   const id = ctx.session?.sessionId;
   let hit!: (s: DebugState | null) => void, miss!: (e: unknown) => void;
-  const done = new Promise<DebugState | null>((res, rej) => { hit = res; miss = rej; });
-  done.catch(() => {}); // an abort that races a failing send must not surface as unhandled
+  const done = new Promise<DebugState | null>((res) => { hit = res; });
+  const aborted = new Promise<never>((_, rej) => { miss = rej; });
+  aborted.catch(() => {}); // an abort that comes after the wait has ended must not surface as unhandled
   const unsub = ctx.backend.events.onDebug((sid, s) => { if (sid === id && ready(s)) hit(s); });
   const timer = setTimeout(() => hit(null), secs * 1000);
   const onAbort = () => miss(new ToolError(ABORTED));
@@ -43,10 +44,10 @@ export async function afterSend(ctx: ToolCtx, secs: number, ready: (s: DebugStat
   try {
     if (ctx.signal.aborted) throw new ToolError(ABORTED); // never send a command nobody waits for (the kill switch, a timeout)
     const sent = send();
-    sent.catch(() => {}); // when the abort or the timer wins the race below, a later failure of the send has nobody to tell
-    const now = await Promise.race([sent, done]); // an abort (or the timer) ends the wait even while the command is still going out
+    sent.catch(() => {}); // when the abort wins the race below, a later failure of the send has nobody to tell
+    const now = await Promise.race([sent, aborted]); // only an abort cuts the send short: with waitSecs 0 the timer must not hide a command that fails
     if (now && ready(now)) hit(now);
-    return await done;
+    return await Promise.race([done, aborted]);
   } finally { unsub(); clearTimeout(timer); ctx.signal.removeEventListener("abort", onAbort); }
 }
 
@@ -231,8 +232,8 @@ const debug_memory = tool({
     if (typeof a.address !== "string") throw new ToolError("address is required: a name or an address as a string.");
     const st = await stoppedState(ctx);
     const prog = await resolveAddress(a.address, ops, ctx.signal), length = int(a.length, 64, 1, 4096);
-    const off = BigInt(st.offset || "0x0");
-    const at = a.runtime === true || off === 0n ? prog : addrAdd(prog, off); // the sidecar's debug_memory takes runtime addresses
+    const neg = (st.offset ?? "").startsWith("-"), mag = BigInt((st.offset ?? "").replace(/^-/, "") || "0x0"); // a load offset can be negative ("-0x400000")
+    const at = a.runtime === true || mag === 0n ? prog : addrAdd(prog, neg ? -mag : mag); // the sidecar's debug_memory takes runtime addresses
     const r = await ops.debug.memory({ address: at, length, ...(typeof a.dataType === "string" && a.dataType ? { dataType: a.dataType } : {}) });
     const hex = (r.bytes.match(/../g) ?? []).join(" ");
     const out = [`${hex ? hex.split(" ").length : 0} bytes at ${r.address}`, ...hexdump(r.address, hex)];

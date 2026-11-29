@@ -398,7 +398,7 @@ class DataTypes:
             msgs = str(parser.getParseMessages() or "").strip()  # CParser reports e.g. a duplicate enum constant as a message, not an exception
             if msgs:
                 raise RpcError(INVALID, "C parse error: %s" % "\n".join(msgs.split("\n")[:6])[:600])
-            declared, uses = {}, []
+            declared, uses, explicit = {}, [], []  # explicit: the names the source declares, equivalent to the program's or not
             by_name = {}  # name -> program composites, built once (the JPype walk is slow)
             for m in (parser.getComposites(), parser.getEnums(), parser.getTypes(), parser.getFunctions()):
                 for dt in m.values():
@@ -415,6 +415,8 @@ class DataTypes:
                         if len(same) > 1:
                             raise RpcError(INVALID, "%s is ambiguous: the program has %s. Declare it in the C source, or give a category that holds it" % (dt.getName(), ", ".join(sorted(str(c.getPathName()) for c in same)[:6])))
                         old = same[0] if same else None
+                    if not empty or old is None:
+                        explicit.append(str(dt.getName()))
                     if old is None:
                         declared[str(dt.getPathName())] = dt
                     elif empty and not old.isEquivalent(dt):
@@ -424,8 +426,7 @@ class DataTypes:
                     elif str(old.getDataTypePath()) != str(dt.getDataTypePath()):
                         uses.append((dt, old))  # equivalent: not redefined, but what points at the parsed copy must point at the real one
             if not cp.isRoot():
-                names = [str(dt.getName()) for dt in declared.values()]
-                dup = sorted({n for n in names if names.count(n) > 1})
+                dup = sorted({n for n in explicit if explicit.count(n) > 1})
                 if dup:  # a struct and a function prototype of one name only coexist in the default layout (/functions)
                     raise RpcError(INVALID, "%s declared more than once (e.g. a struct and a function): a category holds one type per name; omit category or rename" % ", ".join(dup))
             snap = {k: dt.copy(scratch) for k, dt in declared.items()}  # resolving a program type below can replace (delete) a declared one it depends on

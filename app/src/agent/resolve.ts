@@ -18,9 +18,9 @@ const ambiguous = (input: string, hits: SymbolHit[]) =>
   new ToolError(`"${esc(input, 80)}" is ambiguous: ${hits.slice(0, MAX_LISTED).map(show).join("; ")}${hits.length > MAX_LISTED ? `; … ${hits.length - MAX_LISTED} more` : ""}. Pass one of the addresses.`);
 
 const SEARCH_LIMIT = 500;
-/** "Foo::add" and "ns::cafe" look like `space::hex`: it is an address only when the part before the colons is an address space of the program (listing_info). Unknown spaces: believe the syntax. */
+/** "Foo::add" and "ns::cafe" look like `space::hex`: it is an address only when the part before the colons is an address space of the program (listing_info, which names the default space `0x…`). A single colon (`ram:401000`) is always an address; unknown spaces: believe the syntax. */
 async function isSpace(s: string, ops: Pick<ProgramOperations, "listing"> | { listing?: undefined }): Promise<boolean> {
-  const space = /^(.+?):+[0-9a-f]{1,16}$/i.exec(s.trim())?.[1];
+  const space = /^(.+?)::[0-9a-f]{1,16}$/i.exec(s.trim())?.[1];
   if (!space || !ops.listing) return true;
   const name = (a: string) => parseAddr(a)?.space.replace(/:+$/, "").toLowerCase();
   try { return (await ops.listing.info()).ranges.some((r) => name(r.start) === space.toLowerCase()); } catch { return true; }

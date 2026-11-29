@@ -235,13 +235,17 @@ test("trackFunctions: trusted once loaded; a symbol/function/broad change makes 
   t.dispose(); assert.equal(fire, null);
 });
 
-test("trackFunctions: an edit recorded in the change log makes the list stale before its program_changed; a non-function change then ends it", () => {
+test("trackFunctions: a committed edit recorded in the change log makes the list stale before its program_changed; a non-function change then ends it; saves and no-ops do not", () => {
   let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a", entry: "0x1" }] }, fire, logged;
-  const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => {}; } }, { subscribe: (f) => { logged = f; return () => {}; } });
-  logged(); assert.equal(t.list(), null); // rename_symbol has replied, program_changed has not arrived
+  const log = { items: [], subscribe: (f) => { logged = f; return () => {}; } };
+  const record = (c) => { log.items = [...log.items, c]; logged(); };
+  const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => {}; } }, log);
+  record({ id: 1, undoName: "Rename to x" }); assert.equal(t.list(), null); // rename_symbol has replied, program_changed has not arrived
   fire({ ranges: null, kinds: ["symbol"] }); assert.equal(t.list(), null); // a refetch is coming
-  st = { ...st, funcs: [{ name: "b" }] }; assert.equal(t.list(), st.funcs);
-  logged(); fire({ ranges: null, kinds: ["type"] }); assert.equal(t.list(), st.funcs); // a type edit: no refetch follows, the list is trusted again
+  st = { ...st, funcs: [{ name: "b", entry: "0x1" }] }; assert.equal(t.list(), st.funcs);
+  record({ id: 2, undoName: "Edit S: add" }); fire({ ranges: null, kinds: ["type"] }); assert.equal(t.list(), st.funcs); // a type edit: no refetch follows, the list is trusted again
+  log.items = log.items.map((c) => ({ ...c, saved: true })); logged(); assert.equal(t.list(), st.funcs); // a save (or a reconcile) adds no entry
+  record({ id: 3 }); assert.equal(t.list(), st.funcs); // an edit that changed nothing names no undo step
 });
 
 test("a queued edit does not run against a program opened while it waited", async () => {

@@ -269,4 +269,5 @@ test("C++ names are not taken for space-qualified addresses unless the prefix is
   await assert.rejects(resolveAddress("Foo::add", ops), /No symbol named "Foo::add"/);
   await assert.rejects(resolveAddress("ns::cafe", ops), /No symbol named/);
   assert.equal(await resolveAddress("OVL1::2000", ops), "OVL1::2000");
+  assert.equal(await resolveAddress("ram:401000", ops), "ram:401000"); // a single colon is always an address (listing_info names the default space 0x…)
 });

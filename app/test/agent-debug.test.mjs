@@ -93,7 +93,7 @@ test("cancellation interrupts the wait, says the target may still run, removes t
 });
 
 test("a failing command (and an already-aborted signal inside afterSend) leaves no listener", async () => {
-  const f = fake({ dbg: { continue: async () => { throw new BackendError("target", "connection lost"); } } });
+  const f = fake({ dbg: { continue: () => new Promise((_, rej) => setTimeout(() => rej(new BackendError("target", "connection lost")), 30)) } });
   await fails(t("debug_continue").handler(f.ctx, {}), /Debug target error: connection lost/);
   assert.equal(f.listeners.size, 0);
   f.ctl.abort();
@@ -224,4 +224,15 @@ test("an abort ends a debugger wait while the command is still being sent", asyn
   const p = t("debug_continue").handler(f.ctx, { waitSecs: 60 });
   setTimeout(() => f.ctl.abort(), 20);
   await fails(p, /Cancelled/);
+});
+
+test("a failing command is reported even with waitSecs 0; a negative load offset maps program to runtime addresses", async () => {
+  const f = fake({ dbg: { continue: () => new Promise((_, rej) => setTimeout(() => rej(new BackendError("target", "connection lost")), 30)) } });
+  await fails(t("debug_continue").handler(f.ctx, { waitSecs: 0 }), /connection lost/); // the timer must not win the race and hide the failure
+  const g = fake();
+  g.emit({ ...g.st, offset: "-0x400000" });
+  await t("debug_memory").handler(g.ctx, { address: "0x401000", length: 4 });
+  assert.equal(g.log.at(-1)[1], "0x1000");
+  await t("debug_memory").handler(g.ctx, { address: "0x5000", length: 4, runtime: true }); // runtime: never touches the offset
+  assert.equal(g.log.at(-1)[1], "0x5000");
 });
