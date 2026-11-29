@@ -90,9 +90,7 @@ class Edits:
 
         def go(p):
             dtm = p.getDataTypeManager()
-            dt = dtm.getDataType(dataType) if dataType.startswith("/") else None
-            if dt is None and dataType.startswith("/"):
-                dt = self._path_with_suffix(dtm, dataType)  # "/A/S[4]", "/A/S *": the parser takes no category path in front of a suffix
+            dt = self.by_path(dtm, dataType)
             if dt is None:
                 try:
                     dt = DataTypeParser(dtm, dtm, None, AllowedDataTypes.ALL).parse(dataType)
@@ -106,6 +104,13 @@ class Edits:
         self.ses.edit("Define data", go)
         self.ctx.events.record({"data"}, [out["range"]])
         return {}
+
+    @classmethod
+    def by_path(cls, dtm, text):
+        """A type named by category path, with array and pointer suffixes ("/A/S", "/A/S[4]", "/A/S *"): the parser takes no category path in front of a suffix. None when `text` is not one."""
+        if not text.startswith("/"):
+            return None
+        return dtm.getDataType(text) or cls._path_with_suffix(dtm, text)
 
     @staticmethod
     def _path_with_suffix(dtm, text):

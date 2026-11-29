@@ -129,6 +129,15 @@ class DataTypes:
             raise RpcError(INVALID, "%s is a %s, not a %s" % (path, self._dt_kind(dt), "/".join(kinds)))
         return dtm, dt
 
+    @staticmethod
+    def _category_path(category):
+        import jpype
+        from ghidra.program.model.data import CategoryPath
+        try:
+            return CategoryPath(text_arg(category, "category"))
+        except jpype.JException:  # "/x/" and the like: empty path element
+            raise RpcError(INVALID, "category %r is not a valid category path like /MyTypes" % (category,))
+
     @rpc(lane="R")
     def create_data_type(self, kind, name=None, category="/", size=None, base=None):
         from ghidra.program.model.data import (CategoryPath, DataTypeConflictHandler, EnumDataType, PointerDataType,
@@ -137,7 +146,7 @@ class DataTypes:
         dtm = prog.getDataTypeManager()
         if kind not in ("struct", "union", "enum", "typedef", "pointer", "category"):
             raise RpcError(INVALID, "bad kind %r" % (kind,))
-        cp = CategoryPath(text_arg(category, "category"))
+        cp = self._category_path(category)
         if kind != "pointer":
             name_arg(name)
         size = lim(size, 4 if kind == "enum" else 0, 1 << 20)
@@ -365,16 +374,15 @@ class DataTypes:
         import jpype
         from ghidra.app.util.cparser.C import CParser
         from ghidra.program.database.data import TransientDataTypeManager
-        from ghidra.program.model.data import CategoryPath, Composite, DataTypeConflictHandler, DataTypeManager
+        from ghidra.program.model.data import CategoryPath, Composite, DataTypeConflictHandler, DataTypeManager, Enum
         dtm = self.ses.need().getDataTypeManager()
         if not isinstance(c, str) or not c.strip():
             raise RpcError(INVALID, "c must be non-empty C source")
         if len(c) > self.C_LIMIT:
             raise RpcError(INVALID, "c is %d characters; the limit is %d" % (len(c), self.C_LIMIT))
-        text_arg(category, "category")
-        if not category.startswith("/"):
+        if not text_arg(category, "category").startswith("/"):
             raise RpcError(INVALID, "category must be a path like /MyTypes")
-        cp = CategoryPath(category)
+        cp = self._category_path(category)
         out = {"created": [], "replaced": []}
         scratch = TransientDataTypeManager("c", dtm.getDataOrganization())  # the program's sizes: long, pointers
         try:
@@ -387,7 +395,11 @@ class DataTypes:
                 tok, msg = getattr(e, "currentToken", None), "\n".join(str(e.getMessage() or "").strip().split("\n")[:6])  # "Was expecting one of" can run to hundreds of lines
                 line = " near line %d" % tok.beginLine if tok is not None and tok.beginLine > 0 and "line " not in msg else ""
                 raise RpcError(INVALID, "C parse error%s: %s" % (line, msg[:600]))
-            declared, uses = {}, []
+            msgs = str(parser.getParseMessages() or "").strip()  # CParser reports e.g. a duplicate enum constant as a message, not an exception
+            if msgs:
+                raise RpcError(INVALID, "C parse error: %s" % "\n".join(msgs.split("\n")[:6])[:600])
+            declared, uses, explicit = {}, [], []  # explicit: the names the source declares, equivalent to the program's or not
+            by_name = {}  # name -> program composites, built once (the JPype walk is slow)
             for m in (parser.getComposites(), parser.getEnums(), parser.getTypes(), parser.getFunctions()):
                 for dt in m.values():
                     # a type is classified against where it will live (the target category); the lookup at its parsed (root) path is only for what the C merely refers to
@@ -396,10 +408,15 @@ class DataTypes:
                     if old is None and empty:
                         old = dtm.getDataType(dt.getDataTypePath())
                     if old is None and empty:  # `struct Base b;` makes the parser declare an empty `Base`: the program's `Base`, in whatever category
-                        same = [c for c in dtm.getAllComposites() if str(c.getName()) == str(dt.getName())]
+                        if not by_name:
+                            for x in dtm.getAllComposites():
+                                by_name.setdefault(str(x.getName()), []).append(x)
+                        same = by_name.get(str(dt.getName()), [])
                         if len(same) > 1:
                             raise RpcError(INVALID, "%s is ambiguous: the program has %s. Declare it in the C source, or give a category that holds it" % (dt.getName(), ", ".join(sorted(str(c.getPathName()) for c in same)[:6])))
                         old = same[0] if same else None
+                    if not empty or old is None:
+                        explicit.append(str(dt.getName()))
                     if old is None:
                         declared[str(dt.getPathName())] = dt
                     elif empty and not old.isEquivalent(dt):
@@ -408,15 +425,35 @@ class DataTypes:
                         declared[str(dt.getPathName())] = dt
                     elif str(old.getDataTypePath()) != str(dt.getDataTypePath()):
                         uses.append((dt, old))  # equivalent: not redefined, but what points at the parsed copy must point at the real one
-            tx = scratch.startTransaction("prepare")
-            for ph, old in uses:  # put the program's real type in the placeholder's place, so nothing declared points at the empty one and it never replaces the real one
-                real = scratch.resolve(old, DataTypeConflictHandler.REPLACE_HANDLER)
-                if str(real.getDataTypePath()) != str(ph.getDataTypePath()):  # the real one lives in the target category: resolving it did not touch the placeholder at the root
-                    scratch.replaceDataType(ph, real, False)
             if not cp.isRoot():
-                for dt in declared.values():
-                    dt.setCategoryPath(cp)
-            scratch.endTransaction(tx, True)
+                dup = sorted({n for n in explicit if explicit.count(n) > 1})
+                if dup:  # a struct and a function prototype of one name only coexist in the default layout (/functions)
+                    raise RpcError(INVALID, "%s declared more than once (e.g. a struct and a function): a category holds one type per name; omit category or rename" % ", ".join(dup))
+            snap = {k: dt.copy(scratch) for k, dt in declared.items()}  # resolving a program type below can replace (delete) a declared one it depends on
+            def same(x, y):  # field names, type names and the packing settings: pointing at the real type instead of a placeholder is expected (so sizes and offsets are not compared), a different body or packing is not
+                if isinstance(x, Composite):
+                    def layout(c):
+                        return (c.isPackingEnabled(), int(c.getExplicitPackingValue()) if c.hasExplicitPackingValue() else None,
+                                int(c.getExplicitMinimumAlignment()) if c.hasExplicitMinimumAlignment() else None,
+                                [(str(f.getFieldName()), str(f.getDataType().getName())) for f in c.getComponents()])
+                    return layout(x) == layout(y)
+                return not isinstance(x, Enum) or x.isEquivalent(y)  # typedefs and prototypes reference other types: not compared
+            tx = scratch.startTransaction("prepare")
+            ok = False
+            try:
+                for ph, old in uses:  # put the program's real type in the placeholder's place, so nothing declared points at the empty one and it never replaces the real one
+                    real = scratch.resolve(old, DataTypeConflictHandler.REPLACE_HANDLER)
+                    if str(real.getDataTypePath()) != str(ph.getDataTypePath()):  # the real one lives in the target category: resolving it did not touch the placeholder at the root
+                        scratch.replaceDataType(ph, real, False)
+                for k, dt in list(declared.items()):
+                    if dt.isDeleted() or not same(dt, snap[k]):  # the program's copy of a dependency replaced it: the source's declaration wins
+                        declared[k] = scratch.resolve(snap[k], DataTypeConflictHandler.REPLACE_HANDLER)
+                if not cp.isRoot():
+                    for dt in declared.values():
+                        dt.setCategoryPath(cp)
+                ok = True
+            finally:
+                scratch.endTransaction(tx, ok)
             def go(p):
                 for dt in declared.values():  # classified before anything is resolved: resolving one type also resolves what it points at
                     old = dtm.getDataType(dt.getCategoryPath(), dt.getName())
@@ -429,8 +466,5 @@ class DataTypes:
             self.ses.edit("Define types from C", go)
         finally:
             scratch.close()
-        cell = self.ses.current_cell()
-        if cell and not out["created"] and not out["replaced"]:  # nothing changed: the undo name the edit reported belongs to an older step
-            cell.pop("undoName", None)
         out["created"].sort(), out["replaced"].sort()
         return out

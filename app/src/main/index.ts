@@ -201,7 +201,7 @@ app.whenReady().then(async () => {
   const send = (ch: string, payload: unknown) => { if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(ch, payload); };
   const ag = agent = createAgent({ send, settingsFile: path.join(app.getPath("userData"), "agent.json"), version: app.getVersion(), ignoreEnvMode: app.isPackaged, lock: socketLock ?? undefined });
   ipcMain.handle("agent-reply", (e, r: unknown) => { if (fromWin(e)) ag.reply(r); });
-  ipcMain.handle("agent-ready", (e, r: unknown) => { if (fromWin(e) && typeof r === "boolean") ag.setReady(r); });
+  ipcMain.handle("agent-ready", (e, r: unknown) => { if (fromWin(e) && typeof r === "boolean") { ag.setReady(r); if (r) menu?.resendFollow(); } });
   ipcMain.handle("agent-menu", (e) => { if (fromWin(e)) menu.popupAgent(); });
   win.webContents.on("did-start-loading", () => ag.setReady(false));
   win.webContents.on("render-process-gone", () => ag.setReady(false));

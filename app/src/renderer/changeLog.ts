@@ -5,7 +5,7 @@ import { agentOf } from "../agent/attribution";
 export interface Change { id: number; label: string; address?: Address; undone: boolean; saved: boolean; locked?: boolean; at: number; by?: string; undoName?: string } // undoName: the provider's name for the undo step this edit committed (the edit result's `undoName`)
 
 /** One line per edit command; null = not an edit. Params are the request's own. */
-export function describe(method: string, p: any): { label: string; address?: Address } | null {
+export function describe(method: string, p: any, result?: any): { label: string; address?: Address } | null {
   switch (method) {
     case "renameSymbol": return { label: `Rename to ${p.newName}`, address: p.address };
     case "createLabel": return { label: `Label ${p.name}`, address: p.address };
@@ -29,7 +29,7 @@ export function describe(method: string, p: any): { label: string; address?: Add
     case "deleteDataType": return { label: `Delete type ${p.path}` };
     case "renameDataType": return { label: `Rename type ${p.path} to ${p.newName}` };
     case "editStruct": return { label: `Edit structure ${p.path}` };
-    case "parseCTypes": { const n = (p.c as string).match(/\btypedef\b|\b(?:struct|union|enum)\s+\w*\s*\{/g)?.length ?? 0; return { label: `Define types from C${p.category && p.category !== "/" ? ` in ${p.category}` : ""} (${n})` }; }
+    case "parseCTypes": { const n = (result?.created?.length ?? 0) + (result?.replaced?.length ?? 0); return { label: `Define types from C${p.category && p.category !== "/" ? ` in ${p.category}` : ""} (${n})` }; }
     case "editEnum": return { label: `Edit enum ${p.path}` };
     default: return null;
   }
@@ -70,7 +70,7 @@ export class ChangeLog {
       if (id !== undefined) this.set(this.items.map((x) => (x.id === id ? { ...x, undone: false } : x)));
       return;
     }
-    const d = describe(method, p);
+    const d = describe(method, p, result);
     if (!d) return;
     this.redo = [];
     const by = agentOf(p), undoName = typeof result?.undoName === "string" ? result.undoName : undefined;

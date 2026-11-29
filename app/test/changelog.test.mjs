@@ -131,8 +131,9 @@ test("an edit result's undoName is kept on the entry (what undo_agent_edit asks 
 
 test("define types from C: one line, the declaration count and the category", () => {
   const l = new ChangeLog();
-  l.record("parseCTypes", { c: "struct A { int a; };\ntypedef struct A A_t;\nenum E { X };\nstruct B { struct A a; };" }, { created: [], replaced: [], undoName: "Define types from C" });
-  l.record("parseCTypes", { c: "union U { int a; };", category: "/net" }, {});
-  assert.deepEqual(live(l), ["Define types from C (4)", "Define types from C in /net (1)"]);
+  l.record("parseCTypes", { c: "struct A { int a; };\ntypedef struct A A_t;\nenum E { X };\nstruct B { struct A a; };" }, { created: ["/A", "/A_t", "/E"], replaced: ["/B"], undoName: "Define types from C" });
+  l.record("parseCTypes", { c: "union U { int a; };", category: "/net" }, { created: ["/net/U"], replaced: [] });
+  l.record("parseCTypes", { c: "typedef struct { int a; } X;" }, { created: ["/X"], replaced: [] }); // counted by what the provider made, not by words in the C
+  assert.deepEqual(live(l), ["Define types from C (4)", "Define types from C in /net (1)", "Define types from C (1)"]);
   assert.equal(l.items[0].undoName, "Define types from C");
 });

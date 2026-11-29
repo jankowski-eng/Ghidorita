@@ -463,3 +463,58 @@ def test_parse_c_types_busy(sc):
         sc.ses.analyzing = False
     with pytest.raises(RpcError):
         sc.get_data_type("/Busy")
+
+
+def test_parse_c_types_source_declaration_wins_over_program_copy_of_a_dependency(sc):
+    cprog(sc, "t_cparse_redef")
+    sc.parse_c_types("struct Inner {int a;}; struct Outer {struct Inner i;};")
+    r = sc.parse_c_types("struct Inner {int a; int b;}; struct Holder {struct Outer *o;};")
+    assert r == {"created": ["/Holder"], "replaced": ["/Inner"]}
+    assert [x["name"] for x in sc.get_data_type("/Inner")["components"]] == ["a", "b"]
+
+
+def test_parse_c_types_struct_and_function_of_one_name_with_category(sc):
+    cprog(sc, "t_cparse_stat")
+    c = "struct stat {int x;}; int stat(const char *p, struct stat *s);"
+    with pytest.raises(RpcError) as e:  # one category cannot hold both: a clear InvalidArgument, nothing written
+        sc.parse_c_types(c, category="/posix")
+    assert e.value.code == INVALID and "stat" in str(e.value)
+    assert sorted(sc.parse_c_types(c)["created"]) == ["/functions/stat", "/stat"]  # the default layout keeps both
+    top_before = top(sc)
+    for kw in ({"category": "/x/"}, {"category": "//"}):  # malformed category: InvalidArgument, not Internal
+        with pytest.raises(RpcError) as e:
+            sc.parse_c_types("struct A {int a;};", **kw)
+        assert e.value.code == INVALID
+    with pytest.raises(RpcError) as e:
+        sc.create_data_type("struct", "A", category="/x/")
+    assert e.value.code == INVALID
+    assert top(sc) == top_before
+
+
+def test_parse_c_types_parser_messages_fail_whole(sc):
+    cprog(sc, "t_cparse_msgs")
+    with pytest.raises(RpcError) as e:
+        sc.parse_c_types("struct Ok {int a;}; enum DE {A=1, A=2, B};")
+    assert e.value.code == INVALID
+    for p in ("/Ok", "/DE"):
+        with pytest.raises(RpcError):
+            sc.get_data_type(p)
+
+
+def test_parse_c_types_equivalent_struct_and_function_of_one_name_with_category(sc):
+    cprog(sc, "t_cparse_stat_equiv")
+    sc.parse_c_types("struct stat {int x;};", category="/posix")
+    top_before = top(sc)
+    with pytest.raises(RpcError) as e:  # the struct is equivalent to the program's, so it is not "declared" anew: the collision with the prototype must still be caught
+        sc.parse_c_types("struct stat {int x;}; int stat(const char *p, struct stat *s);", category="/posix")
+    assert e.value.code == INVALID and "stat" in str(e.value) and "more than once" in str(e.value)
+    assert top(sc) == top_before
+
+
+def test_parse_c_types_packing_only_redeclaration_wins_over_program_copy_of_a_dependency(sc):
+    cprog(sc, "t_cparse_pack")
+    sc.parse_c_types("#pragma pack(push,1)\nstruct Inner {char a; int b;};\n#pragma pack(pop)\nstruct Outer {struct Inner i;};")
+    assert sc.get_data_type("/Inner")["size"] == 5
+    r = sc.parse_c_types("struct Inner {char a; int b;}; struct Holder {struct Outer *o;};")  # same fields, default packing
+    assert r == {"created": ["/Holder"], "replaced": ["/Inner"]}
+    assert sc.get_data_type("/Inner")["size"] == 8

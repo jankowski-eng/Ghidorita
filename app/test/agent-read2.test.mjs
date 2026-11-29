@@ -92,7 +92,9 @@ test("value_trail: by line and column resolves the token like the UI; misses and
   const f = fake();
   await call("value_trail", { function: "main", line: 4, column: 3 }, f);
   assert.deepEqual(f.seen.trail, { entry: "0x401000", line: 3, colStart: 2, timeoutSecs: 90 });
-  await fails(call("value_trail", { function: "main", line: 4, column: 30 }), /No token at line 4, column 30/);
+  await fails(call("value_trail", { function: "main", line: 4, column: 30 }), /No token at line 4, column 30.*counts from the first character of the C code, after decompile's line number and its two spaces/);
+  const vt = read2Tools.find((x) => x.name === "value_trail"); // an agent counting on the line it sees would include the number prefix: the descriptions say where counting starts
+  for (const d of [vt.description, vt.inputSchema.properties.column.description]) assert.match(d, /first character of the C code/);
   await fails(call("value_trail", { function: "main" }), /variable.*line/);
   await fails(call("value_trail", { function: "main", variable: "nope" }, fake({ decompiler: { decompile: () => job({ text: "", tokens: [] }), valueTrail: () => job(new BackendError("notFound", "no variable nope")) } })), /Not found: no variable nope/);
 });

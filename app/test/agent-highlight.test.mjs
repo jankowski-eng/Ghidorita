@@ -115,6 +115,9 @@ test("Agent > Follow Agent: an unchecked checkbox that survives rebuilds and sen
   item().click({ checked: true });
   assert.deepEqual(sent, [["menu", { type: "agent-follow", on: true }]]);
   menu.refresh(); assert.equal(item().checked, true);
+  menu.resendFollow(); // the renderer reloaded and announced itself: its flag starts off
+  assert.deepEqual(sent.at(-1), ["menu", { type: "agent-follow", on: true }]);
   item().click({ checked: false });
+  const n = sent.length; menu.resendFollow(); assert.equal(sent.length, n); // nothing to resend when it is off
   assert.deepEqual(sent.at(-1), ["menu", { type: "agent-follow", on: false }]);
 });

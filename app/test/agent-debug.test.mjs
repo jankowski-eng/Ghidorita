@@ -93,7 +93,7 @@ test("cancellation interrupts the wait, says the target may still run, removes t
 });
 
 test("a failing command (and an already-aborted signal inside afterSend) leaves no listener", async () => {
-  const f = fake({ dbg: { continue: async () => { throw new BackendError("target", "connection lost"); } } });
+  const f = fake({ dbg: { continue: () => new Promise((_, rej) => setTimeout(() => rej(new BackendError("target", "connection lost")), 30)) } });
   await fails(t("debug_continue").handler(f.ctx, {}), /Debug target error: connection lost/);
   assert.equal(f.listeners.size, 0);
   f.ctl.abort();
@@ -207,4 +207,51 @@ test("afterSend never sends a command when the call was cancelled before it", as
   const ctx = { session: { sessionId: "s" }, backend: { events: { onDebug: () => () => {} } }, signal: ac.signal };
   await assert.rejects(afterSend(ctx, 1, () => true, async () => { sent++; }), /Cancelled/);
   assert.equal(sent, 0);
+});
+
+test("debug_memory adds the attach offset to a program address; runtime=true takes the address as it is", async () => {
+  const f = fake();
+  f.emit({ ...f.st, offset: "0x8000000" });
+  await t("debug_memory").handler(f.ctx, { address: "0x401000", length: 4 });
+  assert.equal(f.log.at(-1)[1], "0x8401000");
+  await t("debug_memory").handler(f.ctx, { address: "0x7ffe0000", length: 4, runtime: true });
+  assert.equal(f.log.at(-1)[1], "0x7ffe0000");
+  assert.ok("runtime" in t("debug_memory").inputSchema.properties);
+});
+
+test("an abort ends a debugger wait while the command is still being sent", async () => {
+  const f = fake({ dbg: { continue: () => new Promise(() => {}) } }); // the send never returns
+  const p = t("debug_continue").handler(f.ctx, { waitSecs: 60 });
+  setTimeout(() => f.ctl.abort(), 20);
+  await fails(p, /Cancelled/);
+});
+
+test("a failing command is reported even with waitSecs 0; a negative load offset maps program to runtime addresses", async () => {
+  const f = fake({ dbg: { continue: () => new Promise((_, rej) => setTimeout(() => rej(new BackendError("target", "connection lost")), 30)) } });
+  await fails(t("debug_continue").handler(f.ctx, { waitSecs: 0 }), /connection lost/); // the timer must not win the race and hide the failure
+  const g = fake();
+  g.emit({ ...g.st, offset: "-0x400000" });
+  await t("debug_memory").handler(g.ctx, { address: "0x401000", length: 4 });
+  assert.equal(g.log.at(-1)[1], "0x1000");
+  await t("debug_memory").handler(g.ctx, { address: "0x5000", length: 4, runtime: true }); // runtime: never touches the offset
+  assert.equal(g.log.at(-1)[1], "0x5000");
+});
+
+test("debug_memory refuses a program address the attach offset pushes out of the address space, and sends nothing", async () => {
+  const f = fake();
+  f.emit({ ...f.st, offset: "-0x400000" });
+  const before = f.log.length;
+  await fails(t("debug_memory").handler(f.ctx, { address: "0x1000", length: 4 }), /0x1000 plus the attach offset -0x400000 is outside the target's address space.*runtime=true/);
+  assert.equal(f.log.length, before); // no debug_memory request went out
+  await t("debug_memory").handler(f.ctx, { address: "0x401000", length: 4 });
+  assert.equal(f.log.at(-1)[1], "0x1000");
+  f.emit({ ...f.st, offset: "0x10" });
+  await fails(t("debug_memory").handler(f.ctx, { address: "0xfffffffffffffff8", length: 4 }), /outside the target's address space/); // above 2^64 - 1
+  await t("debug_memory").handler(f.ctx, { address: "0xfffffffffffffff8", length: 4, runtime: true }); // the runtime form needs no sum
+});
+
+test("a waiting debugger command's tool budget covers its decompile, its longest wait and the stop report's decompile", () => {
+  const by = (n) => debugTools.find((x) => x.name === n).timeoutSecs;
+  assert.ok(by("debug_step") >= 60 + 120 + 60, "a statement step decompiles before and after its wait");
+  for (const n of ["debug_attach", "debug_state", "debug_continue", "debug_pause"]) assert.ok(by(n) >= 120 + 60, n);
 });

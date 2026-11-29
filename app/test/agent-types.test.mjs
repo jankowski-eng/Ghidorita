@@ -34,7 +34,7 @@ test("define_types: an edit tool with both capabilities, destructive and idempot
   assert.equal(tool.name, "define_types");
   assert.equal(tool.access, "edit");
   assert.deepEqual(tool.capability, ["typeEditing", "parseCTypes"]);
-  assert.equal(tool.appOnly, false);
+  assert.ok(!tool.appOnly);
   assert.deepEqual({ ...tool.annotations }, { title: "Define types from C", readOnlyHint: false, destructiveHint: true, idempotentHint: true });
   assert.equal(tool.inputSchema.properties.c.maxLength, 200_000);
   assert.ok(TOOLS.includes(tool), "registered in the one tool table");
@@ -56,7 +56,7 @@ test("success: the tagged params object reaches the backend and the change log; 
   assert.deepEqual({ ...w.seen[0] }, { c: "struct Hdr { int a; };", category: "/net" });
   assert.equal(agentOf(w.seen[0]), "claude-code");
   assert.equal(w.log.items.length, 1);
-  assert.deepEqual([w.log.items[0].by, w.log.items[0].undoName, w.log.items[0].label], ["claude-code", "Define types from C", "Define types from C in /net (1)"]);
+  assert.deepEqual([w.log.items[0].by, w.log.items[0].undoName, w.log.items[0].label], ["claude-code", "Define types from C", "Define types from C in /net (3)"]);
 });
 
 test("no category is not sent; an identical redefinition says nothing changed and logs nothing", async () => {

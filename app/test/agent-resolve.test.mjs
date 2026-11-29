@@ -141,9 +141,10 @@ test("toToolError: each failure kind becomes an instruction; ToolError and abort
   const out = await build({ stdin: { contents: `export * from "./agent/errors"; export { BackendError } from "./renderer/backend";`, resolveDir: root, loader: "ts" }, bundle: true, format: "esm", write: false, platform: "node" });
   const { toToolError, isKind, BackendError } = await import("data:text/javascript," + encodeURIComponent(out.outputFiles[0].text));
   const m = (kind) => toToolError(new BackendError(kind, "boom")).message;
-  assert.match(m("busy"), /wait_for_analysis/);
+  assert.match(m("busy"), /^Busy: boom\./);
   assert.match(m("stale"), /Call status/); assert.match(m("noProgram"), /Call status/);
-  assert.match(m("timeout"), /timeoutSecs/);
+  assert.match(m("timeout"), /smaller target/); assert.doesNotMatch(m("timeout"), /timeoutSecs/);
+  assert.match(toToolError(new BackendError("timeout", "x"), true).message, /larger timeoutSecs/);
   assert.match(m("cancelled"), /retry/);
   assert.match(m("notFound"), /boom/);
   assert.equal(toToolError(new BackendError("busy", "b")).constructor.name, "ToolError");
@@ -257,4 +258,16 @@ test("status on a provider without undo (the fixture) reports the program and ca
   const ctx = { mode: "read", client: "x", session: { sessionId: "s", programId: "p", name: "a.out" }, backend: { capabilities: new Set(["decompile"]) }, ops: { history: { state: async () => { asked++; throw new BackendError("unsupported", "undo"); } } } };
   const t = await status.handler(ctx, {});
   assert.equal(asked, 0); assert.match(t, /Program: a\.out/); assert.doesNotMatch(t, /Edits:/); assert.match(t, /Capabilities: decompile/);
+});
+
+test("C++ names are not taken for space-qualified addresses unless the prefix is an address space", async () => {
+  const root = new URL("../src/", import.meta.url).pathname;
+  const out = await build({ stdin: { contents: `export * from "./agent/resolve"; export { ToolError } from "./agent/types";`, resolveDir: root, loader: "ts" }, bundle: true, format: "esm", write: false, platform: "node" });
+  const { resolveAddress } = await import("data:text/javascript," + encodeURIComponent(out.outputFiles[0].text));
+  const none = () => ({ cancel() {}, result: Promise.resolve([]) });
+  const ops = { searches: { searchSymbols: none }, listing: { info: async () => ({ ranges: [{ start: "0x400000", size: 16 }, { start: "OVL1::1000", size: 16 }], totalBytes: 32 }) } };
+  await assert.rejects(resolveAddress("Foo::add", ops), /No symbol named "Foo::add"/);
+  await assert.rejects(resolveAddress("ns::cafe", ops), /No symbol named/);
+  assert.equal(await resolveAddress("OVL1::2000", ops), "OVL1::2000");
+  assert.equal(await resolveAddress("ram:401000", ops), "ram:401000"); // a single colon is always an address (listing_info names the default space 0x…)
 });

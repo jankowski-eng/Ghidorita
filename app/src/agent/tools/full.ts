@@ -1,4 +1,5 @@
 import type { ActiveSession, ProgramEntry } from "../../../../protocol";
+import { run } from "../job";
 import { offIn } from "../../renderer/address";
 import { toToolError } from "../errors";
 import { capText, esc, int, table } from "../format";
@@ -18,20 +19,14 @@ const guard = <A>(f: (ctx: ToolCtx, a: A) => Promise<string>) => async (ctx: Too
   if (ctx.signal.aborted) throw new ToolError("Cancelled: the call was cancelled or timed out.");
   try { return await f(ctx, a ?? ({} as A)); } catch (e) { throw toToolError(e); }
 };
-/** Awaits a cancellable job, cancelling it when the call is aborted. */
-async function run<T>(ctx: ToolCtx, job: { result: Promise<T>; cancel(): unknown }): Promise<T> {
-  const cancel = () => { void job.cancel(); };
-  ctx.signal.addEventListener("abort", cancel, { once: true });
-  if (ctx.signal.aborted) cancel();
-  try { return await job.result; } finally { ctx.signal.removeEventListener("abort", cancel); }
-}
 
 /** Absolute and already normalised (no `.`, `..` or empty segments, no control characters): the agent names exactly where a file is read or written. */
-export function checkPath(p: unknown, what = "path"): string {
+const onWindows = () => /^win/i.test(globalThis.navigator?.platform ?? "") || (typeof process !== "undefined" && process.platform === "win32"); // renderer, or the headless Node host
+export function checkPath(p: unknown, what = "path", windows = onWindows()): string {
   const s = typeof p === "string" ? p : "";
   if (!s) throw new ToolError(`${what} is required: an absolute file path.`);
-  const rest = /^[A-Za-z]:[\\/]/.test(s) ? s.slice(3) : s.startsWith("/") ? s.slice(1) : null;
-  if (rest === null) throw new ToolError(`${what} must be absolute (starting with / or a drive letter), got ${esc(s, 120, true)}. Ask the user where files belong, or use an absolute path in the user's home or temp folder.`);
+  const rest = windows && /^[A-Za-z]:[\\/]/.test(s) ? s.slice(3) : s.startsWith("/") ? s.slice(1) : null; // a drive letter is a path only on Windows
+  if (rest === null) throw new ToolError(`${what} must be absolute (starting with / or, on Windows, a drive letter), got ${esc(s, 120, true)}. Ask the user where files belong, or use an absolute path in the user's home or temp folder.`);
   if (/[\u0000-\u001f\u007f]/.test(s)) throw new ToolError(`${what} contains control characters.`);
   if (rest.split(/[\\/]/).some((seg) => seg === "" || seg === "." || seg === ".."))
     throw new ToolError(`${what} must be normalised: no "..", "." or empty segments (got ${esc(s, 120, true)}). Resolve it yourself and pass the final absolute path.`);

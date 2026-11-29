@@ -144,7 +144,8 @@ test("a huge listing is cut at the cap and the continuation resumes exactly", as
 test("decompile: resolves a name, text then warnings, addresses, backend called with the entry", async () => {
   const f = fake();
   const out = await call("decompile", { function: "main", addresses: true }, f);
-  assert.match(out, /^\/\/ main @0x401000\nint main\(void\)\n\{\n  return 0;  \/\/ @0x401010\n\}/);
+  assert.match(out, /^\/\/ main @0x401000\n1  int main\(void\)\n2  \{\n3    return 0;  \/\/ @0x401010\n4  \}/);
+  assert.match(await call("decompile", { function: "main", offset: 2 }, f), /^\/\/ main @0x401000\n3    return 0;\n4  \}/); // a paged result keeps the real line numbers
   assert.match(out, /Decompiler warnings:\n  WARNING: bad\\nINJECTED$/); // the newline in a warning cannot start a line of its own
   assert.doesNotMatch(await call("decompile", { function: "0x401000" }), /@0x401010/);
   assert.ok(f.calls.includes("decompile"));
@@ -163,7 +164,7 @@ test("name resolution: hex address, name, ambiguous name lists candidates, missi
 test("Failure kinds become instructions", async () => {
   const mk = (kind) => fake({ decompiler: { decompile: () => job(new BackendError(kind, "boom")) } });
   const msg = (kind) => fails(call("decompile", { function: "main" }, mk(kind)));
-  assert.match(await msg("busy"), /wait_for_analysis/);
+  assert.match(await msg("busy"), /^Busy: boom\./); // the advice depends on the message (agent-edit.test.mjs)
   assert.match(await msg("stale"), /status/);
   assert.match(await msg("noProgram"), /status/);
   assert.match(await msg("timeout"), /timeoutSecs/);
@@ -363,4 +364,45 @@ test("wait_for_analysis: timeout reports progress; abort rejects; both unsubscri
   const h = fake(), q = call("wait_for_analysis", { timeoutSecs: 30 }, h);
   await sleep(10); h.state.state = "done";
   assert.match(await q, /finished/); assert.equal(h.listeners.size, 0);
+});
+
+test("search symbols: the total says 'more than' when the fetch hit its limit, and a continuation always follows", async () => {
+  const many = (n) => Array.from({ length: n }, (_, i) => ({ name: "s" + i, address: "0x" + (0x1000 + i).toString(16), kind: "function" }));
+  const f = fake({ searches: { searchSymbols: ({ limit }) => job(many(limit)) } }); // 500 matches exist: the backend returns what was asked for
+  const out = await call("search", { query: "s", limit: 100 }, f);
+  assert.match(out, /^more than 100 symbols matching "s"\n/);
+  assert.match(out, /call again with offset=100$/);
+  const cap = await call("search", { query: "s", limit: 1000 }, f); // 1000 fetched: more may exist, and offset cannot reach them
+  assert.match(cap, /^1000\+ symbols/); assert.match(cap, /narrow the request$/);
+  assert.match(await call("search", { query: "s", offset: 1000, limit: 10 }, f), /^1000\+ symbols matching "s"\n… the first 1000 results only/);
+});
+
+test("xrefs: past the fetch cap the count and the continuation agree", async () => {
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ from: "0x" + (0x1000 + i).toString(16), type: "READ", kind: "read" }));
+  const f = fake({ references: { xrefsTo: async () => rows } });
+  assert.match(await call("xrefs", { target: "0x401100", offset: 1000 }, f), /^1000\+ references to 0x401100\n… the first 1000 results only/);
+  assert.match(await call("xrefs", { target: "0x401100", offset: 900, limit: 100 }, f), /narrow the request$/);
+});
+
+test("xrefs on a variable passes a decompile timeout; a timeout message offers timeoutSecs only where the tool has it", async () => {
+  const seen = [], f = fake({ references: { xrefsToVariable: async () => [], variableUses: (p) => { seen.push(p.timeoutSecs); return job([]); } } });
+  await call("xrefs", { target: "iVar1", function: "main", timeoutSecs: 200 }, f);
+  await call("xrefs", { target: "iVar1", function: "main" }, f);
+  assert.deepEqual(seen, [200, 90]);
+  const slow = fake({ functions: { list: async () => FUNCS, containing: async () => null }, searches: { listStrings: () => job(new BackendError("timeout", "too slow")) } });
+  assert.doesNotMatch(await fails(call("strings", {}, slow), /Timed out/), /timeoutSecs/);
+  const dec = fake({ decompiler: { decompile: () => job(new BackendError("timeout", "slow")) } });
+  assert.match(await fails(call("decompile", { function: "main" }, dec), /Timed out/), /larger timeoutSecs/);
+});
+
+test("xrefs on a variable: decompiler uses have no fetch cap, so the count is exact and paging is ordinary", async () => {
+  const uses = Array.from({ length: 1200 }, (_, i) => ({ from: "0x" + (0x1000 + i).toString(16), type: "READ", kind: "read", function: "main" }));
+  const f = fake({ references: { xrefsToVariable: async () => [], variableUses: () => job(uses) } });
+  const out = await call("xrefs", { target: "iVar1", function: "main", limit: 1000 }, f);
+  assert.match(out, /^1200 decompiler uses of iVar1 in main\n/);
+  assert.match(out, /call again with offset=\d+$/); // ordinary paging (cut at the character cap), no "first 1000 results only"
+  assert.doesNotMatch(out, /first 1000 results only|1000\+/);
+  const page2 = await call("xrefs", { target: "iVar1", function: "main", offset: 1000, limit: 1000 }, f);
+  assert.doesNotMatch(page2, /first 1000 results only|1000\+/);
+  assert.equal(page2.split("\n").length, 1 + 200);
 });

@@ -142,6 +142,8 @@ export function createMenu({ getWin, pick, agent }: Deps) {
   return {
     setState(s: MenuState) { state = s; caps = new Set(s.capabilities); build(); },
     addRecent(p: string) { addRecent(p); build(); },
+    /** the renderer (re)loaded: its Follow Agent flag starts off, ours is still on */
+    resendFollow() { if (follow) send({ type: "agent-follow", on: true }); },
     /** the agent's mode or clients changed */
     refresh: build,
     /** the status bar's kill switch: the Agent submenu at the cursor */

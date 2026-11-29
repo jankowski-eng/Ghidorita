@@ -221,18 +221,73 @@ test("ctx.functions: served from the app's list (two calls, no backend fetch); t
 });
 
 test("trackFunctions: trusted once loaded; a symbol/function/broad change makes it stale until the refetch lands a new array; other kinds do not", () => {
-  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a" }] }; let fire;
+  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a", entry: "0x1" }] }; let fire;
   const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => { fire = null; }; } });
   assert.equal(t.list(), st.funcs);
   fire({ ranges: [], kinds: ["comment"] }); assert.equal(t.list(), st.funcs); // a comment changes no function
-  fire({ ranges: [{}], kinds: ["symbol"] }); assert.equal(t.list(), null); // behind
+  fire({ ranges: [{ start: "0x1", end: "0x2" }], kinds: ["symbol"] }); assert.equal(t.list(), null); // behind
   st = { ...st, funcs: [{ name: "b" }] }; assert.equal(t.list(), st.funcs); // the refetch landed
-  fire({ ranges: null, kinds: ["comment"] }); assert.equal(t.list(), null); // a broad change
+  fire({ ranges: null, kinds: ["other"] }); assert.equal(t.list(), null); // a broad change
   st = { ...st, funcs: [{ name: "c" }] }; assert.equal(t.list(), st.funcs);
-  fire({ ranges: [], kinds: [] }); assert.equal(t.list(), null);
+  fire({ ranges: null, kinds: ["type"] }); assert.equal(t.list(), st.funcs); // functionsMayChange is false: nothing refetches, so nothing stays stale
   st = { ...st, funcs: [{ name: "d" }], reading: true }; assert.equal(t.list(), null); // still reading the program
   st = { ...st, reading: false, map: null }; assert.equal(t.list(), null);
   t.dispose(); assert.equal(fire, null);
+});
+
+test("trackFunctions: a committed edit recorded in the change log makes the list stale before its program_changed; a non-function change then ends it; saves and no-ops do not", () => {
+  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a", entry: "0x1" }] }, fire, logged;
+  const log = { items: [], subscribe: (f) => { logged = f; return () => {}; } };
+  const record = (c) => { log.items = [...log.items, c]; logged(); };
+  const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => {}; } }, log);
+  record({ id: 1, undoName: "Rename to x" }); assert.equal(t.list(), null); // rename_symbol has replied, program_changed has not arrived
+  fire({ ranges: null, kinds: ["symbol"] }); assert.equal(t.list(), null); // a refetch is coming
+  st = { ...st, funcs: [{ name: "b", entry: "0x1" }] }; assert.equal(t.list(), st.funcs);
+  record({ id: 2, undoName: "Edit S: add" }); fire({ ranges: null, kinds: ["type"] }); assert.equal(t.list(), st.funcs); // a type edit: no refetch follows, the list is trusted again
+  log.items = log.items.map((c) => ({ ...c, saved: true })); logged(); assert.equal(t.list(), st.funcs); // a save (or a reconcile) adds no entry
+  record({ id: 3 }); assert.equal(t.list(), st.funcs); // an edit that changed nothing names no undo step
+  log.items = log.items.map((c) => (c.id === 1 ? { ...c, undone: true } : c)); logged(); assert.equal(t.list(), null); // undo_agent_edit flipped the rename: the cached names are wrong until program_changed lands
+  fire({ ranges: null, kinds: ["symbol"] }); st = { ...st, funcs: [{ name: "a", entry: "0x1" }] }; assert.equal(t.list(), st.funcs);
+  log.items = log.items.map((c) => (c.id === 1 ? { ...c, undone: false } : c)); logged(); assert.equal(t.list(), null); // and a redo
+});
+
+test("trackFunctions: a program_changed that arrives BEFORE its edit's reply decides, and the entry does not mark the list stale again", () => {
+  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a", entry: "0x1" }] }, fire, logged;
+  const log = { items: [], subscribe: (f) => { logged = f; return () => {}; } };
+  const record = (c) => { log.items = [...log.items, c]; logged(); };
+  const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => {}; } }, log);
+  fire({ ranges: [{ start: "0x5", end: "0x6" }], kinds: ["comment"], undo: { undoName: "Set comment" } }); // the notification first (a comment: no function changes)
+  record({ id: 1, undoName: "Set comment" }); // then the reply, which adds the entry
+  assert.equal(t.list(), st.funcs); // nothing would ever clear a mark set now
+  fire({ ranges: null, kinds: ["symbol"], undo: { undoName: "Rename to x" } }); record({ id: 2, undoName: "Rename to x" });
+  assert.equal(t.list(), null); // a function change: the notification marked it, the refetch is coming
+  st = { ...st, funcs: [{ name: "x", entry: "0x1" }] }; assert.equal(t.list(), st.funcs);
+  fire({ ranges: [], kinds: ["comment"], undo: { undoName: "Set comment" } }); fire({ ranges: [], kinds: ["comment"], undo: { undoName: "Set comment" } }); // two same-named edits, both notifications first
+  record({ id: 3, undoName: "Set comment" }); record({ id: 4, undoName: "Set comment" });
+  assert.equal(t.list(), st.funcs);
+  record({ id: 5, undoName: "Set comment" }); assert.equal(t.list(), null); // an entry with no notification yet (reply first) still marks it
+});
+
+test("trackFunctions: a reply-first rename's later notification is paired and never reused, so a following undo marks the list stale; events older than 5 s never pair", () => {
+  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a", entry: "0x1" }] }, fire, logged, clock = 1_000_000;
+  const realNow = Date.now; Date.now = () => clock;
+  try {
+    const log = { items: [], subscribe: (f) => { logged = f; return () => {}; } };
+    const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => {}; } }, log);
+    log.items = [{ id: 1, undoName: "Rename to x", undone: false }]; logged(); // the reply first: stale
+    assert.equal(t.list(), null);
+    fire({ ranges: null, kinds: ["symbol"], undo: { undoName: "Rename to x" } }); // its notification pairs with the waiting entry, nothing is left over
+    st = { ...st, funcs: [{ name: "x", entry: "0x1" }] }; assert.equal(t.list(), st.funcs); // the refetch landed
+    log.items = [{ id: 1, undoName: "Rename to x", undone: true }]; logged(); // undo_agent_edit: reply first again
+    assert.equal(t.list(), null); // it must not have consumed the old notification
+    fire({ ranges: null, kinds: ["symbol"], undo: { redoName: "Rename to x" } });
+    st = { ...st, funcs: [{ name: "a", entry: "0x1" }] }; assert.equal(t.list(), st.funcs);
+    // a notification that waited longer than 5 s does not pair with a later entry
+    fire({ ranges: [], kinds: ["comment"], undo: { undoName: "Set comment" } });
+    clock += 6000;
+    log.items = [...log.items, { id: 2, undoName: "Set comment", undone: false }]; logged();
+    assert.equal(t.list(), null);
+  } finally { Date.now = realNow; }
 });
 
 test("a queued edit does not run against a program opened while it waited", async () => {
@@ -244,7 +299,7 @@ test("a queued edit does not run against a program opened while it waited", asyn
   set({ api: { who: "two" }, session: { sessionId: "s2" } }); // the user opens another program while the first edit runs
   gate.resolve(); await Promise.all([a, b]);
   assert.deepEqual(ran, [["first", "s1"]]); // the second never ran, least of all against s2
-  assert.match(replies.find((x) => x.callId === "2").error, /opened, replaced or closed the program/);
+  assert.match(replies.find((x) => x.callId === "2").error, /opened, replaced or closed \(by the user or another call\)/);
   set(null); // closed meanwhile: also refused
   const c = ex.handle(call("first", { callId: "3" })); set(ONE); await c;
   assert.match(replies.find((x) => x.callId === "3").error, /nothing was done/);
@@ -277,4 +332,16 @@ test("an unqueued full tool runs while another edit tool is still running (debug
   assert.deepEqual(seen, ["u"]); // q waits behind w, u does not
   gate.resolve(); await w; await q;
   assert.deepEqual(seen, ["u", "q"]);
+});
+
+test("a queued call runs under the mode of now: lowering the level before it runs is seen by the tool", async () => {
+  const host = fakeHost(), gate = deferred(), modes = [];
+  const { ex } = setup([{ name: "e", access: "edit", handler: async (c, a) => { if (a.first) await gate.promise; else modes.push(c.mode); return ""; } }], { host });
+  ex.listen(host, () => {});
+  host.handlers.call(call("e", { callId: "1", mode: "full", args: { first: true } }));
+  host.handlers.call(call("e", { callId: "2", mode: "full" })); // sent while Full, queued behind the first
+  await tick();
+  host.handlers.state({ mode: "edit", clients: [] }); // the user lowers the level
+  gate.resolve(); await tick(); await tick();
+  assert.deepEqual(modes, ["edit"]);
 });

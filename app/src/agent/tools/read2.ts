@@ -1,7 +1,7 @@
 import type { Address } from "../../../../protocol";
-import type { Job } from "../../renderer/backend";
+import { run } from "../job";
 import { parseAddr } from "../../renderer/address";
-import { toToolError } from "../errors";
+import { hasTimeout, toToolError } from "../errors";
 import { capPage, capText, esc, int, table } from "../format";
 import { resolveAddress, resolveFunction } from "../resolve";
 import { needProgram, ToolError, type JsonSchema, type ToolCtx, type ToolDef } from "../types";
@@ -14,16 +14,10 @@ const tool = ({ title, handler, ...t }: Def): ToolDef => ({
   ...t, access: "read", annotations: { title, ...ANNOTATIONS },
   async handler(ctx, args) {
     if (ctx.signal.aborted) throw new ToolError("Cancelled: the call was cancelled or timed out.");
-    try { return await handler(ctx, args ?? {}); } catch (e) { throw toToolError(e); }
+    try { return await handler(ctx, args ?? {}); } catch (e) { throw toToolError(e, hasTimeout(t.inputSchema)); }
   },
 });
 const schema = (properties: Record<string, unknown>, required: string[] = []): JsonSchema => ({ type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false });
-async function run<T>(ctx: ToolCtx, job: Job<T>): Promise<T> {
-  const cancel = () => job.cancel();
-  ctx.signal.addEventListener("abort", cancel, { once: true });
-  if (ctx.signal.aborted) cancel();
-  try { return await job.result; } finally { ctx.signal.removeEventListener("abort", cancel); }
-}
 const need = (v: unknown, name: string): string => {
   if (typeof v !== "string" || !v.trim()) throw new ToolError(`${name} is required: a name or an address as a string.`);
   return v;
@@ -60,10 +54,10 @@ export const pcode = tool({
 
 export const value_trail = tool({
   name: "value_trail", title: "Value trail", timeoutSecs: 150, capability: ["valueTrail", "decompile"],
-  description: "Where a decompiler variable's value comes from (backward) and goes to (forward) inside one function: the p-code ops (`addr  OP`; the slice stops at calls) and the C lines holding the tokens (S seed, < backward, > forward). Name the variable (`variable`, as in decompile) or point at a token with `line` and `column` (1-based, in decompile's text).",
+  description: "Where a decompiler variable's value comes from (backward) and goes to (forward) inside one function: the p-code ops (`addr  OP`; the slice stops at calls) and the C lines holding the tokens (S seed, < backward, > forward). Name the variable (`variable`, as in decompile) or point at a token with `line` and `column` (1-based; `line` is the number decompile prints, `column` counts from the first character of the C code after that number and its two spaces).",
   inputSchema: schema({
     function: FUNCTION, variable: { type: "string", description: "Variable name: param_1, local_10, iVar1." },
-    line: { type: "integer", minimum: 1, description: "1-based line of decompile's text." }, column: { type: "integer", minimum: 1, description: "1-based column inside the variable token." },
+    line: { type: "integer", minimum: 1, description: "1-based line number as decompile prints it." }, column: { type: "integer", minimum: 1, description: "1-based column inside the variable token, counted from the first character of the C code (after decompile's line number and its two spaces)." },
     timeoutSecs: TIMEOUT, offset: OFFSET,
   }, ["function"]),
   async handler(ctx, a) {
@@ -79,7 +73,7 @@ export const value_trail = tool({
     else {
       const line = int(a.line, 1, 1, 1e9) - 1, col = int(a.column, 1, 1, 1e9) - 1;
       const t = dec!.tokens.find((t) => t.line === line && col >= t.colStart && col < t.colEnd);
-      if (!t) throw new ToolError(`No token at line ${line + 1}, column ${col + 1} of ${sym(f.name)}'s decompiled text. Call decompile and point at a variable, or pass its name.`);
+      if (!t) throw new ToolError(`No token at line ${line + 1}, column ${col + 1} of ${sym(f.name)}'s decompiled text (the column counts from the first character of the C code, after decompile's line number and its two spaces). Call decompile and point at a variable, or pass its name.`);
       seed = { line: t.line, colStart: t.colStart };
     }
     const r = await run(ctx, ops.decompiler.valueTrail({ entry: f.entry, ...seed, timeoutSecs }));

@@ -3,7 +3,7 @@ import type { ApplicationBackend, ProgramOperations } from "../renderer/backend"
 import { TOOLS } from "./tools";
 import { tagParams } from "./attribution";
 import { toToolError } from "./errors";
-import { ToolError, type AgentCall, type AgentReply, type AgentState, type AgentUi, type ChangeView, type ToolDef } from "./types";
+import { ToolError, type AccessMode, type AgentCall, type AgentReply, type AgentState, type AgentUi, type ChangeView, type ToolDef } from "./types";
 
 // The executor shared by the app (renderer/features/agent.ts) and the headless host (main/agentHost.ts): React-free, imports only what src/agent/ may.
 /** The change-log fields `changeView` reads (renderer/changeLog.ts `Change` satisfies it). */
@@ -49,6 +49,7 @@ export interface ExecutorDeps {
 export function createAgentExecutor(d: ExecutorDeps) {
   const tools = d.tools ?? TOOLS;
   const running = new Map<string, AbortController>();
+  let latestMode: AccessMode | null = null; // from agent-state: a call that waited its turn runs under the mode of now, not the mode it was sent in (lowering the level brings back the prompts)
   let writes: Promise<unknown> = Promise.resolve(); // edits run one at a time: guards that read the change log (undo_agent_edit) must not interleave with another edit
   const reply = (r: AgentReply) => { try { d.host.agentReply(r).catch(() => {}); } catch { /* the window is going away */ } };
 
@@ -65,12 +66,12 @@ export function createAgentExecutor(d: ExecutorDeps) {
       const exec = () => {
         if (ac.signal.aborted) throw Object.assign(new Error("Cancelled."), { name: "AbortError" });
         const p = d.program();
-        if ((p?.session.sessionId ?? null) !== bound) throw new ToolError("The user opened, replaced or closed the program while this call waited; nothing was done. Call status to see what is open, then retry.");
+        if ((p?.session.sessionId ?? null) !== bound) throw new ToolError("The program was opened, replaced or closed (by the user or another call) while this call waited; nothing was done. Call status to see what is open, then retry.");
         return tool.handler({
         ops: p?.api ?? null, session: p?.session ?? null, backend: d.backend,
         functions: async () => { if (!p) throw new ToolError("No program is open. Ask the user to open one in Ghidorita (call status to see what is open)."); return d.functions?.() ?? p.api.functions.list(); },
         ui: d.ui && d.confirm ? { ...d.ui, confirm: (m) => d.confirm!(m, { client, signal: ac.signal }) } : undefined,
-        changes: d.changes, signal: ac.signal, client, mode, tag: (x) => tagParams(x, client),
+        changes: d.changes, signal: ac.signal, client, mode: latestMode ?? mode, tag: (x) => tagParams(x, client),
         }, call.args);
       };
       const content = await ((tool.access === "edit" || tool.access === "full") && !tool.unqueued ? (writes = writes.then(exec, exec) as Promise<string>) : exec());
@@ -84,7 +85,7 @@ export function createAgentExecutor(d: ExecutorDeps) {
 
   /** Register the listeners, then announce readiness. Returns the cleanup: not ready, in-flight calls aborted. */
   function listen(host: AgentHost, onState: (s: AgentState) => void): () => void {
-    const offs = [host.onAgentCall((c) => { void handle(c); }), host.onAgentCancel((c) => cancel(c.callId)), host.onAgentState(onState)];
+    const offs = [host.onAgentCall((c) => { void handle(c); }), host.onAgentCancel((c) => cancel(c.callId)), host.onAgentState((s) => { latestMode = s.mode; onState(s); })];
     void host.agentReady(true).catch(() => {});
     return () => { for (const f of offs) f(); dispose(); void host.agentReady(false).catch(() => {}); };
   }
