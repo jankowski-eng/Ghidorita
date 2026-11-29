@@ -158,7 +158,9 @@ export const xrefs = tool({
       let rows = await ops.references.xrefsToVariable({ entry: f.entry, name: target, limit: XREF_FETCH });
       let use = false;
       if (!rows.length) { rows = await run(ctx, ops.references.variableUses({ entry: f.entry, name: target, timeoutSecs: int(a.timeoutSecs, DEFAULT_DECOMPILE, 1, MAX_TIMEOUT) })); use = true; }
-      return `${note(rows.length, `${use ? "decompiler uses" : "references"} of ${sym(target)} in ${sym(f.name)}`)}\n${cappedText(table(rows.map((x) => toLine(x, use))), offset, limit, XREF_FETCH)}`;
+      const lines = table(rows.map((x) => toLine(x, use)));
+      if (use) return `${rows.length} decompiler uses of ${sym(target)} in ${sym(f.name)}\n${capText(lines, offset, limit)}`; // variable_uses returns every use: no fetch cap, exact count, ordinary paging
+      return `${note(rows.length, `references of ${sym(target)} in ${sym(f.name)}`)}\n${cappedText(lines, offset, limit, XREF_FETCH)}`;
     }
     const address = await resolveAddress(target, ops, ctx.signal);
     if (a.direction === "from") {

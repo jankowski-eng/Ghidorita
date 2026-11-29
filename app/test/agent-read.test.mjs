@@ -394,3 +394,15 @@ test("xrefs on a variable passes a decompile timeout; a timeout message offers t
   const dec = fake({ decompiler: { decompile: () => job(new BackendError("timeout", "slow")) } });
   assert.match(await fails(call("decompile", { function: "main" }, dec), /Timed out/), /larger timeoutSecs/);
 });
+
+test("xrefs on a variable: decompiler uses have no fetch cap, so the count is exact and paging is ordinary", async () => {
+  const uses = Array.from({ length: 1200 }, (_, i) => ({ from: "0x" + (0x1000 + i).toString(16), type: "READ", kind: "read", function: "main" }));
+  const f = fake({ references: { xrefsToVariable: async () => [], variableUses: () => job(uses) } });
+  const out = await call("xrefs", { target: "iVar1", function: "main", limit: 1000 }, f);
+  assert.match(out, /^1200 decompiler uses of iVar1 in main\n/);
+  assert.match(out, /call again with offset=\d+$/); // ordinary paging (cut at the character cap), no "first 1000 results only"
+  assert.doesNotMatch(out, /first 1000 results only|1000\+/);
+  const page2 = await call("xrefs", { target: "iVar1", function: "main", offset: 1000, limit: 1000 }, f);
+  assert.doesNotMatch(page2, /first 1000 results only|1000\+/);
+  assert.equal(page2.split("\n").length, 1 + 200);
+});

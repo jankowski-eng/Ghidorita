@@ -52,7 +52,8 @@ export async function afterSend(ctx: ToolCtx, secs: number, ready: (s: DebugStat
 }
 
 
-const DECOMPILE_SECS = 60; // a statement step or a stop report must not sit on the sidecar's 30 s default
+const WAIT_MAX = 120, DECOMPILE_SECS = 60; // a waiting command can spend its decompile before the send, its wait (up to WAIT_MAX) and the stop report's decompile: the tool budgets below cover all three plus 30 s
+const REPORT_BUDGET = WAIT_MAX + DECOMPILE_SECS + 30, STEP_BUDGET = DECOMPILE_SECS + REPORT_BUDGET; // a statement step or a stop report must not sit on the sidecar's 30 s default
 const NOT_ATTACHED = "Not attached to a target. Ask the user for the gdbstub host and port (QEMU's -gdb), then call debug_attach.";
 const RUNNING = "The target is running. Call debug_state with waitSecs to wait for a stop, or debug_pause to stop it.";
 /** The state before a command, with the refusals every moving command shares. */
@@ -103,7 +104,7 @@ const stillRunning = (secs: number) => `Still running after ${secs} s (no stop y
 const moved = (base: DebugState) => (s: DebugState) => s.state === "detached" || (s.state === "stopped" && s.stop > base.stop);
 
 const debug_attach = tool({
-  name: "debug_attach", title: "Attach the debugger", timeoutSecs: 180, hints: { idempotent: false },
+  name: "debug_attach", title: "Attach the debugger", timeoutSecs: REPORT_BUDGET, hints: { idempotent: false },
   description: "Connects to a GDB remote stub (QEMU's -gdb) over the network at host:port, stops the target and reports where it is. Needs an open program of the same architecture. offset = runtime address minus program address, hex (a raw image loaded where it runs: 0x0). Ask the user before attaching to a host they did not name.",
   inputSchema: schema({
     host: { type: "string", default: "localhost" }, port: { type: "integer", minimum: 1, maximum: 65535, default: 1234 },
@@ -130,7 +131,7 @@ const debug_detach = tool({
 });
 
 const debug_state = tool({
-  name: "debug_state", title: "Debugger state", timeoutSecs: 180, hints: { idempotent: true },
+  name: "debug_state", title: "Debugger state", timeoutSecs: REPORT_BUDGET, hints: { idempotent: true },
   description: "The debugger's state: detached, running, or stopped (location, registers with the changed ones marked, breakpoints). With waitSecs it waits for a running target to stop, which is how to follow a debug_continue that returned still running.",
   inputSchema: schema({ waitSecs: { ...WAIT, default: 0 } }),
   async handler(ctx, a) {
@@ -143,7 +144,7 @@ const debug_state = tool({
 
 const MODES = ["instruction", "statement", "into", "out"];
 const debug_step = tool({
-  name: "debug_step", title: "Step the target", timeoutSecs: 180, hints: { destructive: true },
+  name: "debug_step", title: "Step the target", timeoutSecs: STEP_BUDGET, hints: { destructive: true },
   description: "Steps the stopped target and reports the new location. mode: instruction (one machine instruction), statement (to the next decompiler statement, calls run over; needs a decompiled function, else one instruction), into (to the next statement, entering calls), out (until the function returns). Waits for the stop.",
   inputSchema: schema({ mode: { type: "string", enum: MODES, default: "statement" }, waitSecs: WAIT }),
   async handler(ctx, a) {
@@ -162,7 +163,7 @@ const debug_step = tool({
 });
 
 const debug_continue = tool({
-  name: "debug_continue", title: "Continue the target", timeoutSecs: 180, hints: { destructive: true },
+  name: "debug_continue", title: "Continue the target", timeoutSecs: REPORT_BUDGET, hints: { destructive: true },
   description: "Resumes the stopped target and waits for the next stop (a breakpoint, a fault, or the target exiting). With no breakpoint it may never stop: after waitSecs it returns and the target keeps running; use debug_state to wait on, debug_pause to stop it. Set breakpoints first with debug_breakpoint.",
   inputSchema: schema({ waitSecs: WAIT }),
   async handler(ctx, a) {
@@ -173,7 +174,7 @@ const debug_continue = tool({
 });
 
 const debug_pause = tool({
-  name: "debug_pause", title: "Pause the target", timeoutSecs: 60, hints: { idempotent: true },
+  name: "debug_pause", title: "Pause the target", timeoutSecs: REPORT_BUDGET, hints: { idempotent: true },
   description: "Stops a running target and reports where it is.",
   inputSchema: schema({ waitSecs: { ...WAIT, default: 10 } }),
   async handler(ctx, a) {

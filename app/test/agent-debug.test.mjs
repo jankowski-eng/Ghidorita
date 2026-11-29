@@ -249,3 +249,9 @@ test("debug_memory refuses a program address the attach offset pushes out of the
   await fails(t("debug_memory").handler(f.ctx, { address: "0xfffffffffffffff8", length: 4 }), /outside the target's address space/); // above 2^64 - 1
   await t("debug_memory").handler(f.ctx, { address: "0xfffffffffffffff8", length: 4, runtime: true }); // the runtime form needs no sum
 });
+
+test("a waiting debugger command's tool budget covers its decompile, its longest wait and the stop report's decompile", () => {
+  const by = (n) => debugTools.find((x) => x.name === n).timeoutSecs;
+  assert.ok(by("debug_step") >= 60 + 120 + 60, "a statement step decompiles before and after its wait");
+  for (const n of ["debug_attach", "debug_state", "debug_continue", "debug_pause"]) assert.ok(by(n) >= 120 + 60, n);
+});

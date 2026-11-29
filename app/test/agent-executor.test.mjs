@@ -251,6 +251,23 @@ test("trackFunctions: a committed edit recorded in the change log makes the list
   log.items = log.items.map((c) => (c.id === 1 ? { ...c, undone: false } : c)); logged(); assert.equal(t.list(), null); // and a redo
 });
 
+test("trackFunctions: a program_changed that arrives BEFORE its edit's reply decides, and the entry does not mark the list stale again", () => {
+  let st = { program: {}, map: {}, reading: false, funcs: [{ name: "a", entry: "0x1" }] }, fire, logged;
+  const log = { items: [], subscribe: (f) => { logged = f; return () => {}; } };
+  const record = (c) => { log.items = [...log.items, c]; logged(); };
+  const t = m.trackFunctions({ store: { getState: () => st }, onChanged: (f) => { fire = f; return () => {}; } }, log);
+  fire({ ranges: [{ start: "0x5", end: "0x6" }], kinds: ["comment"], undo: { undoName: "Set comment" } }); // the notification first (a comment: no function changes)
+  record({ id: 1, undoName: "Set comment" }); // then the reply, which adds the entry
+  assert.equal(t.list(), st.funcs); // nothing would ever clear a mark set now
+  fire({ ranges: null, kinds: ["symbol"], undo: { undoName: "Rename to x" } }); record({ id: 2, undoName: "Rename to x" });
+  assert.equal(t.list(), null); // a function change: the notification marked it, the refetch is coming
+  st = { ...st, funcs: [{ name: "x", entry: "0x1" }] }; assert.equal(t.list(), st.funcs);
+  fire({ ranges: [], kinds: ["comment"], undo: { undoName: "Set comment" } }); fire({ ranges: [], kinds: ["comment"], undo: { undoName: "Set comment" } }); // two same-named edits, both notifications first
+  record({ id: 3, undoName: "Set comment" }); record({ id: 4, undoName: "Set comment" });
+  assert.equal(t.list(), st.funcs);
+  record({ id: 5, undoName: "Set comment" }); assert.equal(t.list(), null); // an entry with no notification yet (reply first) still marks it
+});
+
 test("a queued edit does not run against a program opened while it waited", async () => {
   const gate = deferred(); let ran = [];
   const w = (name, wait) => ({ name, access: "edit", handler: async (c) => { await wait; ran.push([name, c.session.sessionId]); return name; } });

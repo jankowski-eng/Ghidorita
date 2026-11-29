@@ -69,16 +69,27 @@ export function agentBadge(state: AgentState, busy: number): { label: string; pu
 /**
  * The app's function list for `ctx.functions()`: the store's, while it is trustworthy. It is behind from the moment an edit is recorded in the change log (that is before
  * its program_changed arrives, so the next call already asks the provider) until its refetch lands (a new array). A program_changed that cannot change functions
- * (`functionsMayChange`, the decision the refetch itself uses) ends that: no refetch follows it. Only a NEW entry that names its undo step (an edit that committed something) or an undo / redo of one (its `undone` flips) counts: a save, a reconcile or an edit that changed nothing triggers no refetch that could clear the mark. While the program is still being read the list is not there yet: `list()` is null then.
+ * (`functionsMayChange`, the decision the refetch itself uses) ends that: no refetch follows it. A notification that arrived BEFORE its edit's reply (matched by undo-step name, within 5 s) has already decided, so the entry does not mark the list stale again. Only a NEW entry that names its undo step (an edit that committed something) or an undo / redo of one (its `undone` flips) counts: a save, a reconcile or an edit that changed nothing triggers no refetch that could clear the mark. While the program is still being read the list is not there yet: `list()` is null then.
  */
 export function trackFunctions(s: { store: { getState(): { program: unknown; map: unknown; reading: boolean; funcs: FunctionInfo[] } }; onChanged(f: (p: ProgramChange) => void): () => void }, log?: { items: readonly { id: number; undoName?: string; undone?: boolean }[]; subscribe(f: () => void): () => void }) {
   let behind: FunctionInfo[] | null = null;
   const seen = new Map<number, boolean>((log?.items ?? []).map((c) => [c.id, !!c.undone])); // entry id -> undone, as last seen
-  const offChanged = s.onChanged((p) => { const funcs = s.store.getState().funcs; behind = functionsMayChange(p, funcs) ? funcs : null; });
+  const recent: { names: string[]; at: number }[] = []; // program_changed notifications whose edit's change-log entry has not been seen yet: the notification can come before the reply (the mock) or after it
+  const offChanged = s.onChanged((p) => {
+    const funcs = s.store.getState().funcs;
+    behind = functionsMayChange(p, funcs) ? funcs : null;
+    const now = Date.now();
+    while (recent.length && now - recent[0].at > 5000) recent.shift();
+    recent.push({ names: [p.undo?.undoName, p.undo?.redoName].filter((n): n is string => !!n), at: now }); // an edit or a redo names its step in undoName, an undo in redoName
+  });
   const offLog = log?.subscribe(() => {
     let changed = false;
     for (const c of log.items) { // a new entry, or an old one undone / redone
-      if (seen.get(c.id) !== !!c.undone) { seen.set(c.id, !!c.undone); if (c.undoName) changed = true; }
+      if (seen.get(c.id) === !!c.undone) continue;
+      seen.set(c.id, !!c.undone);
+      if (!c.undoName) continue;
+      const i = recent.findIndex((r) => r.names.includes(c.undoName!)); // its notification already decided (above): do not mark the list stale again with nothing left to clear it
+      if (i >= 0) recent.splice(i, 1); else changed = true;
     }
     if (changed) behind = s.store.getState().funcs;
   });
