@@ -430,9 +430,13 @@ class DataTypes:
                 if dup:  # a struct and a function prototype of one name only coexist in the default layout (/functions)
                     raise RpcError(INVALID, "%s declared more than once (e.g. a struct and a function): a category holds one type per name; omit category or rename" % ", ".join(dup))
             snap = {k: dt.copy(scratch) for k, dt in declared.items()}  # resolving a program type below can replace (delete) a declared one it depends on
-            def same(x, y):  # field names and type names only: pointing at the real type instead of a placeholder is expected, a different body is not
+            def same(x, y):  # field names, type names and the packing settings: pointing at the real type instead of a placeholder is expected (so sizes and offsets are not compared), a different body or packing is not
                 if isinstance(x, Composite):
-                    return [(str(c.getFieldName()), str(c.getDataType().getName())) for c in x.getComponents()] == [(str(c.getFieldName()), str(c.getDataType().getName())) for c in y.getComponents()]
+                    def layout(c):
+                        return (c.isPackingEnabled(), int(c.getExplicitPackingValue()) if c.hasExplicitPackingValue() else None,
+                                int(c.getExplicitMinimumAlignment()) if c.hasExplicitMinimumAlignment() else None,
+                                [(str(f.getFieldName()), str(f.getDataType().getName())) for f in c.getComponents()])
+                    return layout(x) == layout(y)
                 return not isinstance(x, Enum) or x.isEquivalent(y)  # typedefs and prototypes reference other types: not compared
             tx = scratch.startTransaction("prepare")
             ok = False

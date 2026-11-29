@@ -509,3 +509,12 @@ def test_parse_c_types_equivalent_struct_and_function_of_one_name_with_category(
         sc.parse_c_types("struct stat {int x;}; int stat(const char *p, struct stat *s);", category="/posix")
     assert e.value.code == INVALID and "stat" in str(e.value) and "more than once" in str(e.value)
     assert top(sc) == top_before
+
+
+def test_parse_c_types_packing_only_redeclaration_wins_over_program_copy_of_a_dependency(sc):
+    cprog(sc, "t_cparse_pack")
+    sc.parse_c_types("#pragma pack(push,1)\nstruct Inner {char a; int b;};\n#pragma pack(pop)\nstruct Outer {struct Inner i;};")
+    assert sc.get_data_type("/Inner")["size"] == 5
+    r = sc.parse_c_types("struct Inner {char a; int b;}; struct Holder {struct Outer *o;};")  # same fields, default packing
+    assert r == {"created": ["/Holder"], "replaced": ["/Inner"]}
+    assert sc.get_data_type("/Inner")["size"] == 8

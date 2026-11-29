@@ -246,6 +246,9 @@ test("trackFunctions: a committed edit recorded in the change log makes the list
   record({ id: 2, undoName: "Edit S: add" }); fire({ ranges: null, kinds: ["type"] }); assert.equal(t.list(), st.funcs); // a type edit: no refetch follows, the list is trusted again
   log.items = log.items.map((c) => ({ ...c, saved: true })); logged(); assert.equal(t.list(), st.funcs); // a save (or a reconcile) adds no entry
   record({ id: 3 }); assert.equal(t.list(), st.funcs); // an edit that changed nothing names no undo step
+  log.items = log.items.map((c) => (c.id === 1 ? { ...c, undone: true } : c)); logged(); assert.equal(t.list(), null); // undo_agent_edit flipped the rename: the cached names are wrong until program_changed lands
+  fire({ ranges: null, kinds: ["symbol"] }); st = { ...st, funcs: [{ name: "a", entry: "0x1" }] }; assert.equal(t.list(), st.funcs);
+  log.items = log.items.map((c) => (c.id === 1 ? { ...c, undone: false } : c)); logged(); assert.equal(t.list(), null); // and a redo
 });
 
 test("a queued edit does not run against a program opened while it waited", async () => {

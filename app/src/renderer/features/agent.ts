@@ -69,15 +69,18 @@ export function agentBadge(state: AgentState, busy: number): { label: string; pu
 /**
  * The app's function list for `ctx.functions()`: the store's, while it is trustworthy. It is behind from the moment an edit is recorded in the change log (that is before
  * its program_changed arrives, so the next call already asks the provider) until its refetch lands (a new array). A program_changed that cannot change functions
- * (`functionsMayChange`, the decision the refetch itself uses) ends that: no refetch follows it. Only a NEW entry that names its undo step (an edit that committed something) counts: a save, a reconcile or an edit that changed nothing triggers no refetch that could clear the mark. While the program is still being read the list is not there yet: `list()` is null then.
+ * (`functionsMayChange`, the decision the refetch itself uses) ends that: no refetch follows it. Only a NEW entry that names its undo step (an edit that committed something) or an undo / redo of one (its `undone` flips) counts: a save, a reconcile or an edit that changed nothing triggers no refetch that could clear the mark. While the program is still being read the list is not there yet: `list()` is null then.
  */
-export function trackFunctions(s: { store: { getState(): { program: unknown; map: unknown; reading: boolean; funcs: FunctionInfo[] } }; onChanged(f: (p: ProgramChange) => void): () => void }, log?: { items: readonly { id: number; undoName?: string }[]; subscribe(f: () => void): () => void }) {
-  let behind: FunctionInfo[] | null = null, seen = Math.max(0, ...(log?.items.map((c) => c.id) ?? []));
+export function trackFunctions(s: { store: { getState(): { program: unknown; map: unknown; reading: boolean; funcs: FunctionInfo[] } }; onChanged(f: (p: ProgramChange) => void): () => void }, log?: { items: readonly { id: number; undoName?: string; undone?: boolean }[]; subscribe(f: () => void): () => void }) {
+  let behind: FunctionInfo[] | null = null;
+  const seen = new Map<number, boolean>((log?.items ?? []).map((c) => [c.id, !!c.undone])); // entry id -> undone, as last seen
   const offChanged = s.onChanged((p) => { const funcs = s.store.getState().funcs; behind = functionsMayChange(p, funcs) ? funcs : null; });
   const offLog = log?.subscribe(() => {
-    const fresh = log.items.filter((c) => c.id > seen);
-    seen = Math.max(seen, ...fresh.map((c) => c.id));
-    if (fresh.some((c) => c.undoName)) behind = s.store.getState().funcs;
+    let changed = false;
+    for (const c of log.items) { // a new entry, or an old one undone / redone
+      if (seen.get(c.id) !== !!c.undone) { seen.set(c.id, !!c.undone); if (c.undoName) changed = true; }
+    }
+    if (changed) behind = s.store.getState().funcs;
   });
   return { dispose: () => { offChanged(); offLog?.(); }, list: (): FunctionInfo[] | null => { const st = s.store.getState(); return st.program && st.map && !st.reading && st.funcs !== behind ? st.funcs : null; } };
 }
