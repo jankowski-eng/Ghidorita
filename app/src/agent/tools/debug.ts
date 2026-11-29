@@ -233,7 +233,12 @@ const debug_memory = tool({
     const st = await stoppedState(ctx);
     const prog = await resolveAddress(a.address, ops, ctx.signal), length = int(a.length, 64, 1, 4096);
     const neg = (st.offset ?? "").startsWith("-"), mag = BigInt((st.offset ?? "").replace(/^-/, "") || "0x0"); // a load offset can be negative ("-0x400000")
-    const at = a.runtime === true || mag === 0n ? prog : addrAdd(prog, neg ? -mag : mag); // the sidecar's debug_memory takes runtime addresses
+    let at = prog; // the sidecar's debug_memory takes runtime addresses
+    if (a.runtime !== true && mag !== 0n) {
+      const sum = (parseAddr(prog)?.off ?? 0n) + (neg ? -mag : mag);
+      if (sum < 0n || sum >= 1n << 64n) throw new ToolError(`The program address ${prog} plus the attach offset ${st.offset} is outside the target's address space. Pass the runtime address with runtime=true instead.`); // addrAdd only caps the top, and a negative sum would be a malformed address
+      at = addrAdd(prog, neg ? -mag : mag);
+    }
     const r = await ops.debug.memory({ address: at, length, ...(typeof a.dataType === "string" && a.dataType ? { dataType: a.dataType } : {}) });
     const hex = (r.bytes.match(/../g) ?? []).join(" ");
     const out = [`${hex ? hex.split(" ").length : 0} bytes at ${r.address}`, ...hexdump(r.address, hex)];

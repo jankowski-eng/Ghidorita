@@ -4,9 +4,9 @@ import { ToolError, type JsonSchema } from "./types";
 
 /** What to do about "busy", by what the backend says is busy: analysis, an open in progress, the debugger. */
 function busy(m: string): ToolError {
-  if (/analy/i.test(m)) return new ToolError(`Busy: ${m}. Reads still work but edits wait: call wait_for_analysis, then retry.`);
-  if (/target|attach|pause/i.test(m)) return new ToolError(`Busy: ${m}. The target is changing state; call debug_state, then retry.`);
-  if (/open|load/i.test(m)) return new ToolError(`Busy: ${m}. A program is being opened; call status shortly, then retry.`);
+  if (/^analysis (already )?running\b/i.test(m)) return new ToolError(`Busy: ${m}. Reads still work but edits wait: call wait_for_analysis, then retry.`);
+  if (/^(the target |already attached|pause the target )/i.test(m)) return new ToolError(`Busy: ${m}. The target is changing state; call debug_state, then retry.`);
+  if (/^open_binary (already )?in progress\b/i.test(m)) return new ToolError(`Busy: ${m}. A program is being opened; call status shortly, then retry.`);
   return new ToolError(m ? `Busy: ${m}.` : "Busy: the backend is occupied. Call status shortly, then retry.");
 }
 
@@ -19,7 +19,7 @@ export function toToolError(e: unknown, canRaiseTimeout = false): ToolError {
   if (e instanceof BackendError) {
     const m = esc(e.message, 300); // may carry names from the binary (a data type path, a symbol): escaped and bounded like every other untrusted text
     switch (e.kind) {
-      case "busy": return busy(m.replace(/^busy:\s*/i, "")); // the provider's message often starts with "Busy:" itself
+      case "busy": return busy(m.replace(/^busy\b:?\s*/i, "")); // the provider's message often starts with "Busy:" itself
       case "stale":
       case "noProgram": return new ToolError("The user opened, replaced or closed the program while this ran. Call status to see what is open now.");
       case "timeout": return new ToolError(`Timed out: ${m}. Retry ${canRaiseTimeout ? "with a larger timeoutSecs, or " : ""}on a smaller target.`);

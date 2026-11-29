@@ -54,10 +54,10 @@ export const pcode = tool({
 
 export const value_trail = tool({
   name: "value_trail", title: "Value trail", timeoutSecs: 150, capability: ["valueTrail", "decompile"],
-  description: "Where a decompiler variable's value comes from (backward) and goes to (forward) inside one function: the p-code ops (`addr  OP`; the slice stops at calls) and the C lines holding the tokens (S seed, < backward, > forward). Name the variable (`variable`, as in decompile) or point at a token with `line` and `column` (1-based; the line numbers decompile prints).",
+  description: "Where a decompiler variable's value comes from (backward) and goes to (forward) inside one function: the p-code ops (`addr  OP`; the slice stops at calls) and the C lines holding the tokens (S seed, < backward, > forward). Name the variable (`variable`, as in decompile) or point at a token with `line` and `column` (1-based; `line` is the number decompile prints, `column` counts from the first character of the C code after that number and its two spaces).",
   inputSchema: schema({
     function: FUNCTION, variable: { type: "string", description: "Variable name: param_1, local_10, iVar1." },
-    line: { type: "integer", minimum: 1, description: "1-based line number as decompile prints it." }, column: { type: "integer", minimum: 1, description: "1-based column inside the variable token." },
+    line: { type: "integer", minimum: 1, description: "1-based line number as decompile prints it." }, column: { type: "integer", minimum: 1, description: "1-based column inside the variable token, counted from the first character of the C code (after decompile's line number and its two spaces)." },
     timeoutSecs: TIMEOUT, offset: OFFSET,
   }, ["function"]),
   async handler(ctx, a) {
@@ -73,7 +73,7 @@ export const value_trail = tool({
     else {
       const line = int(a.line, 1, 1, 1e9) - 1, col = int(a.column, 1, 1, 1e9) - 1;
       const t = dec!.tokens.find((t) => t.line === line && col >= t.colStart && col < t.colEnd);
-      if (!t) throw new ToolError(`No token at line ${line + 1}, column ${col + 1} of ${sym(f.name)}'s decompiled text. Call decompile and point at a variable, or pass its name.`);
+      if (!t) throw new ToolError(`No token at line ${line + 1}, column ${col + 1} of ${sym(f.name)}'s decompiled text (the column counts from the first character of the C code, after decompile's line number and its two spaces). Call decompile and point at a variable, or pass its name.`);
       seed = { line: t.line, colStart: t.colStart };
     }
     const r = await run(ctx, ops.decompiler.valueTrail({ entry: f.entry, ...seed, timeoutSecs }));

@@ -236,3 +236,16 @@ test("a failing command is reported even with waitSecs 0; a negative load offset
   await t("debug_memory").handler(g.ctx, { address: "0x5000", length: 4, runtime: true }); // runtime: never touches the offset
   assert.equal(g.log.at(-1)[1], "0x5000");
 });
+
+test("debug_memory refuses a program address the attach offset pushes out of the address space, and sends nothing", async () => {
+  const f = fake();
+  f.emit({ ...f.st, offset: "-0x400000" });
+  const before = f.log.length;
+  await fails(t("debug_memory").handler(f.ctx, { address: "0x1000", length: 4 }), /0x1000 plus the attach offset -0x400000 is outside the target's address space.*runtime=true/);
+  assert.equal(f.log.length, before); // no debug_memory request went out
+  await t("debug_memory").handler(f.ctx, { address: "0x401000", length: 4 });
+  assert.equal(f.log.at(-1)[1], "0x1000");
+  f.emit({ ...f.st, offset: "0x10" });
+  await fails(t("debug_memory").handler(f.ctx, { address: "0xfffffffffffffff8", length: 4 }), /outside the target's address space/); // above 2^64 - 1
+  await t("debug_memory").handler(f.ctx, { address: "0xfffffffffffffff8", length: 4, runtime: true }); // the runtime form needs no sum
+});

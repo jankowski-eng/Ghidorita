@@ -325,11 +325,15 @@ test("variable edits take timeoutSecs and pass it on; other edits' timeouts do n
   assert.doesNotMatch(m2, /timeoutSecs/);
 });
 
-test("busy: the advice follows what the backend says is busy", async () => {
+test("busy: the advice follows what the backend says is busy, matched on the exact phrases", async () => {
   const say = async (m) => msg(tool("define_data").handler(world({ fails: { defineData: [new BackendError("busy", m)] } }).ctx, { address: "0x401000", type: "int" }));
-  assert.match(await say("analysis running"), /wait_for_analysis/);
-  assert.match(await say("open_binary in progress"), /call status shortly/);
-  for (const m of ["The target moved on while the values were computed", "The target is changing state; try again", "Already attached to 1.2.3.4:5"]) assert.match(await say(m), /call debug_state/);
-  const other = await say("something else");
-  assert.equal(other, "Busy: something else.");
+  for (const m of ["analysis running", "analysis already running", "Busy: analysis running", "Busy: analysis already running"]) assert.match(await say(m), /wait_for_analysis/); // the sidecar's and the mock's wording
+  for (const m of ["open_binary in progress", "open_binary already in progress"]) assert.match(await say(m), /call status shortly/);
+  for (const m of ["The target moved on while the values were computed", "The target is changing state; try again", "Already attached to 1.2.3.4:5", "The target is running", "Pause the target before changing breakpoints"]) assert.match(await say(m), /call debug_state/);
+  assert.match(await say("Busy"), /Call status shortly/); // the mock's bare "Busy" during an open: nothing to match, the generic advice
+  for (const m of ["busy: reloading symbols", "Busy: loading the type archive", "Busy: opening a file", "worker queue full", "something else"]) { // a word that merely contains "load" or "open" gets no special advice
+    const t = await say(m);
+    assert.ok(t.startsWith("Busy: ") && !/wait_for_analysis|call status|debug_state/.test(t), t);
+  }
+  assert.equal(await say("something else"), "Busy: something else.");
 });
